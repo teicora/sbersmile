@@ -1,0 +1,26 @@
+[project]
+name = "sbersmile-backend"
+version = "0.3.0"
+description = "MVP API для трека Сбера «Оплата улыбкой» (HACK the ICE)"
+authors = [{ name = "SberSmile Team" }]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi (==0.115.6)",
+    "uvicorn[standard] (==0.32.1)",
+    "alembic (==1.20.1)",
+    "sqlalchemy[asyncio] (>=2.1.9)",
+    "asyncpg (==0.30.0)",
+    "pydantic (==2.10.3)",
+    "pydantic-settings (==2.6.1)",
+    "python-dotenv (==1.0.1)",
+    "tzdata (==2024.2)",
+    "redis (==5.2.1)",
+    "greenlet (>=3.2.4)",
+]
+
+[tool.poetry]
+package-mode = false
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

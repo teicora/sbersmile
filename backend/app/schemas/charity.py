@@ -1,0 +1,84 @@
+from datetime import datetime
+from pydantic import BaseModel
+
+from app.schemas.transaction import TransactionOut
+from app.schemas.user import UserSummaryOut
+
+class CharityFundOut(BaseModel):
+
+    id: int
+    slug: str
+    name: str
+    category: str
+    description: str
+    icon_emoji: str
+    accent_color: str
+    total_collected_rub: float
+    goal_rub: float
+    progress_pct: float
+    supporters_count: int
+    is_selected: bool = False
+
+class CityStatOut(BaseModel):
+
+    rank: int
+    code: str
+    name: str
+    region_badge: str
+    total_smiles: int
+    smiles_per_1000: float
+    total_charity_rub: float
+    active_users_count: int
+    goal_title: str
+    goal_progress_pct: float
+    goal_smiles: int
+    is_user_city: bool = False
+
+class StoryOut(BaseModel):
+
+    id: int
+    title: str
+    subtitle: str
+    badge_text: str
+    body_text: str
+    impact_metric: str
+    total_raised_rub: float
+    total_smiles: int
+    personal_contribution_rub: float
+    gradient_theme: str
+    cover_emoji: str
+    is_closed_campaign: bool
+    published_at: datetime
+
+class ActiveChallengeOut(BaseModel):
+
+    city_name: str
+    city_rank: int
+    city_goal_title: str
+    city_goal_progress_pct: float
+    city_smiles_per_1000: float
+    next_badge_title: str | None = None
+    next_badge_progress: int = 0
+    next_badge_target: int = 1
+
+class DashboardResponse(BaseModel):
+
+    user: UserSummaryOut
+    stories: list[StoryOut]
+    active_challenge: ActiveChallengeOut
+    recent_transactions: list[TransactionOut]
+
+class CharityOverviewResponse(BaseModel):
+
+    charity_rounding_enabled: bool
+    charity_monthly_spent: float
+    charity_monthly_limit: float
+    total_charity_contributed: float
+    selected_fund_id: int | None = None
+    funds: list[CharityFundOut]
+    user_city: CityStatOut
+    cities: list[CityStatOut]
+
+class SelectFundRequest(BaseModel):
+
+    user_id: int = 1

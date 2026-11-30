@@ -1,0 +1,74 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+from pydantic import BaseModel, Field
+
+class SimulateTransactionRequest(BaseModel):
+
+    user_id: int = 1
+    terminal_id: int | None = None
+    amount: Decimal = Field(..., gt=0, le=Decimal("1000000.00"))
+    method: Literal["smile", "card"]
+    merchant_name: str | None = Field(default=None, min_length=1, max_length=160)
+    merchant_category: str | None = Field(default=None, max_length=64)
+    has_smile_terminal: bool = True
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=80)
+
+class UnlockedAchievementMini(BaseModel):
+
+    code: str
+    title: str
+    luchiki_reward: int
+
+class SimulateTransactionResponse(BaseModel):
+
+    transaction_id: int
+    terminal_id: int | None = None
+    method: Literal["smile", "card"]
+    status: str
+    merchant_name: str
+    amount: float
+    has_smile_terminal: bool
+    luchiki_earned: int
+    base_luchiki: int
+    bonus_luchiki: int
+    luchiki_balance: int
+    multiplier_applied: float
+    streak_before: int
+    streak_after: int
+    streak_status: str
+    streak_at_risk: bool
+    streak_freezes: int
+    charity_rounding_rub: float
+    charity_monthly_spent: float
+    charity_monthly_limit: float
+    fund_name: str | None = None
+    missed_luchiki: int
+    missed_charity_rub: float
+    rescue_cost_luchiki: int
+    xp: int
+    level: int
+    smile_share_pct: float
+    step_first_payment: bool
+    unlocked_achievements: list[UnlockedAchievementMini] = []
+
+class TransactionOut(BaseModel):
+
+    id: int
+    terminal_id: int | None = None
+    merchant_name: str
+    merchant_category: str
+    city_code: str
+    amount: float
+    method: str
+    has_smile_terminal: bool
+    luchiki_earned: int
+    bonus_luchiki: int
+    missed_luchiki: int
+    streak_before: int
+    streak_after: int
+    multiplier_applied: float
+    charity_rounding_rub: float
+    missed_charity_rub: float
+    streak_status: str
+    created_at: datetime
