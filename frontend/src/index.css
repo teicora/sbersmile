@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --sber-bg: #070b12;
+  --sber-card: #101824;
+  --sber-green: #21a038;
+  --sber-glow: #2ce651;
+  --ice-cyan: #38bdf8;
+}
+
+html,
+body {
+  background-color: var(--sber-bg);
+  color: #f8fafc;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.a11y-large {
+  font-size: 18px;
+}
+
+@layer utilities {
+  .dopamine-card {
+    @apply bg-[#101824] border border-white/10 rounded-3xl;
+  }
+
+  .sber-gradient-text {
+    @apply bg-gradient-to-r from-[#2CE651] via-[#21A038] to-[#38BDF8] bg-clip-text text-transparent;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+.leaflet-container {
+  background: #070b12;
+  font-family: inherit;
+}
+
+.leaflet-control-attribution {
+  background: rgba(7, 11, 18, 0.75) !important;
+  color: #64748b !important;
+  font-size: 9px !important;
+  border-top-left-radius: 8px;
+}
+
+.leaflet-control-attribution a {
+  color: #38bdf8 !important;
+}
+
+.sber-leaflet-marker {
+  background: transparent;
+  border: none;
+}

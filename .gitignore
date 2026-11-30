@@ -12,6 +12,20 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
+# Node / Frontend & Terminal Emulator
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/vite.config.js
+frontend/vite.config.d.ts
+terminal-emulator/node_modules/
+terminal-emulator/dist/
+terminal-emulator/.vite/
+terminal-emulator/vite.config.js
+terminal-emulator/vite.config.d.ts
+*.tsbuildinfo
+npm-debug.log*
+
 # IDE & OS
 .vscode/
 .idea/

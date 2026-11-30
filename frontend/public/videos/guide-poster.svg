@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" fill="none">
+  <rect width="800" height="450" fill="#070B12"/>
+  <defs>
+    <radialGradient id="glow1" cx="0.2" cy="0.2" r="0.6">
+      <stop offset="0%" stop-color="#2CE651" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#070B12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.85" cy="0.8" r="0.55">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#070B12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#glow1)"/>
+  <rect width="800" height="450" fill="url(#glow2)"/>
+  <rect x="32" y="32" width="736" height="386" rx="28" fill="#101824" stroke="#ffffff" stroke-opacity="0.1" stroke-width="2"/>
+  <circle cx="400" cy="188" r="56" fill="#2CE651" fill-opacity="0.15" stroke="#2CE651" stroke-width="3"/>
+  <polygon points="388,164 426,188 388,212" fill="#2CE651"/>
+  <text x="400" y="288" text-anchor="middle" fill="#FFFFFF" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="700">
+    Подключение оплаты улыбкой за 2 минуты
+  </text>
+  <text x="400" y="326" text-anchor="middle" fill="#38BDF8" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="500">
+    Госуслуги Биометрия + СберБанк Онлайн · Видео-гайд
+  </text>
+</svg>
+
