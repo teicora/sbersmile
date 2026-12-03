@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.schemas.transaction import TransactionOut
+from app.schemas.money import Rub
 from app.schemas.user import AchievementOut, UserSummaryOut
 
 class RewardOut(BaseModel):
@@ -14,7 +15,7 @@ class RewardOut(BaseModel):
     partner_name: str
     reward_type: str
     cost_luchiki: int
-    charity_amount_rub: float
+    charity_amount_rub: Rub
     badge_text: str | None = None
     icon_name: str
 
@@ -52,7 +53,7 @@ class RedeemRewardResponse(BaseModel):
     luchiki_balance: int
     streak_freezes: int
     raffle_tickets: int
-    total_charity_contributed: float
+    total_charity_contributed: Rub
 
 class StreakRescueRequest(BaseModel):
 

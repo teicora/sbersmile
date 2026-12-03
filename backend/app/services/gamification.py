@@ -1,13 +1,17 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import json
 import logging
 import secrets
 
+from zoneinfo import ZoneInfo
+
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import Integer, cast, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.constants import (
     BASE_LUCHIKI_PER_SMILE,
     FLAT_CHECK_ROUNDING_RUB,
@@ -23,7 +27,9 @@ from app.db.session import AsyncSessionLocal
 from app.models.achievement import Achievement, UserAchievement
 from app.models.charity import CharityFund
 from app.models.city import CityStat
+from app.models.event_outbox import EventOutbox
 from app.models.idempotency import IdempotencyRecord
+from app.models.ledger import LuchikiLedger
 from app.models.reward import Reward, UserReward
 from app.models.terminal import Terminal
 from app.models.transaction import Transaction
@@ -47,9 +53,67 @@ from app.schemas.user import (
     ShieldSettingsOut,
     UserSummaryOut,
 )
+from app.services.metrics import SIMULATED_PAYMENTS
 from app.services.ws_manager import BaseConnectionManager
 
 logger = logging.getLogger("sbersmile.gamification")
+
+
+def _aggregation_mode() -> str:
+    return get_settings().AGGREGATION_MODE
+
+
+def _record_luchiki_delta(session: AsyncSession, user_id: int, delta: int, reason: str, ref_id: int | None = None) -> None:
+    if delta == 0:
+        return
+    session.add(LuchikiLedger(user_id=user_id, delta=delta, reason=reason, ref_id=ref_id))
+
+
+def _queue_payment_processed(session: AsyncSession, payment_facts: dict) -> None:
+    session.add(
+        EventOutbox(
+            topic="payment_processed",
+            aggregate_id=int(payment_facts["transaction_id"]),
+            payload_json=json.dumps(payment_facts),
+        )
+    )
+
+
+def _queue_city_smile(session: AsyncSession, city_id: int | None, payment_facts: dict) -> None:
+    if city_id is None:
+        return
+    session.add(
+        EventOutbox(
+            topic="city_smile",
+            aggregate_id=city_id,
+            payload_json=json.dumps({**payment_facts, "city_id": city_id}),
+        )
+    )
+
+
+def _queue_charity_donation(
+    session: AsyncSession,
+    fund_id: int | None,
+    city_id: int | None,
+    amount: Decimal,
+    payment_facts: dict,
+) -> None:
+    if amount <= Decimal("0.00") or (fund_id is None and city_id is None):
+        return
+    session.add(
+        EventOutbox(
+            topic="charity_donation",
+            aggregate_id=fund_id if fund_id is not None else city_id,
+            payload_json=json.dumps(
+                {
+                    "fund_id": fund_id,
+                    "city_id": city_id,
+                    "amount": str(amount),
+                    **payment_facts,
+                }
+            ),
+        )
+    )
 
 async def get_user_or_404(
     session: AsyncSession, user_id: int, *, for_update: bool = False
@@ -72,10 +136,11 @@ def _ensure_monthly_period(user: User, now: datetime) -> None:
         user.charity_monthly_spent = Decimal("0.00")
 
 def _calculate_raw_rounding(amount: Decimal) -> Decimal:
-    delta = (10 - (int(amount) % 10)) % 10
-    if delta == 0:
+    normalized = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    remainder = normalized % Decimal("10.00")
+    if remainder == Decimal("0.00"):
         return FLAT_CHECK_ROUNDING_RUB
-    return Decimal(delta)
+    return (Decimal("10.00") - remainder).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 def _calculate_allowed_rounding(user: User, amount: Decimal) -> Decimal:
     if not user.charity_rounding_enabled:
@@ -175,6 +240,22 @@ async def _stored_idempotent_response(
 def _is_coffee_purchase(merchant_category: str, merchant_name: str) -> bool:
     return merchant_category == "coffee" or "кофе" in merchant_name.lower()
 
+
+def _week_start(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def _effective_streak(user: User, today: date) -> int:
+    if user.streak_count <= 0:
+        return 0
+    if user.last_smile_date is None:
+        return user.streak_count
+    prev_week_start = _week_start(today) - timedelta(days=7)
+    if _week_start(user.last_smile_date) >= prev_week_start:
+        return user.streak_count
+    return 0
+
+
 async def evaluate_achievements(session: AsyncSession, user: User) -> list[UnlockedAchievementMini]:
     achievements = list(
         await session.scalars(select(Achievement).order_by(Achievement.sort_order, Achievement.id))
@@ -190,7 +271,7 @@ async def evaluate_achievements(session: AsyncSession, user: User) -> list[Unloc
     progress_map: dict[str, int] = {
         "first_smile": min(1, user.total_smiles_count),
         "frost_smile": min(1, user.total_smiles_count),
-        "streak_5": max(user.streak_count, user.max_streak),
+        "streak_5": max(_effective_streak(user, datetime.now(MOSCOW_TZ).date()), user.max_streak),
         "kind_heart": int(user.total_charity_contributed),
         "coffee_ambassador": coffee_smiles,
         "city_defender": user.total_smiles_count,
@@ -217,6 +298,7 @@ async def evaluate_achievements(session: AsyncSession, user: User) -> list[Unloc
         if not ua.unlocked and current_val >= ach.target_value:
             ua.unlocked = True
             ua.unlocked_at = now
+            await session.flush()
             if ach.luchiki_reward > 0:
                 await session.execute(
                     update(User)
@@ -227,7 +309,23 @@ async def evaluate_achievements(session: AsyncSession, user: User) -> list[Unloc
                     )
                     .execution_options(synchronize_session=False)
                 )
-            user.xp += XP_PER_ACHIEVEMENT
+                session.add(
+                    LuchikiLedger(
+                        user_id=user.id,
+                        delta=ach.luchiki_reward,
+                        reason="achievement",
+                        ref_id=ua.id,
+                    )
+                )
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(
+                    xp=User.xp + XP_PER_ACHIEVEMENT,
+                    level=1 + cast((User.xp + XP_PER_ACHIEVEMENT) / XP_PER_LEVEL, Integer),
+                )
+                .execution_options(synchronize_session=False)
+            )
             newly_unlocked.append(
                 UnlockedAchievementMini(
                     code=ach.code,
@@ -235,9 +333,6 @@ async def evaluate_achievements(session: AsyncSession, user: User) -> list[Unloc
                     luchiki_reward=ach.luchiki_reward,
                 )
             )
-
-    if newly_unlocked:
-        _sync_level(user)
 
     return newly_unlocked
 
@@ -248,8 +343,12 @@ async def build_user_summary(session: AsyncSession, user: User) -> UserSummaryOu
     city = await session.scalar(select(CityStat).where(CityStat.code == user.city_code))
     fund = await session.get(CharityFund, user.selected_fund_id) if user.selected_fund_id else None
 
-    effective_streak = max(1, user.streak_count) if user.streak_count > 0 else 1
+    live_streak = _effective_streak(user, datetime.now(MOSCOW_TZ).date())
+    effective_streak = max(1, live_streak)
     multiplier = float(get_streak_multiplier(effective_streak))
+    streak_at_risk = user.streak_at_risk or (
+        user.streak_count > 0 and live_streak == 0
+    )
     remaining_charity = max(Decimal("0.00"), user.charity_monthly_limit - user.charity_monthly_spent)
 
     return UserSummaryOut(
@@ -268,11 +367,11 @@ async def build_user_summary(session: AsyncSession, user: User) -> UserSummaryOu
             step_sbol_linked=user.step_sbol_linked,
             step_first_payment=user.step_first_payment,
         ),
-        streak_count=user.streak_count,
+        streak_count=live_streak,
         max_streak=user.max_streak,
         streak_multiplier=multiplier,
         streak_freezes=user.streak_freezes,
-        streak_at_risk=user.streak_at_risk,
+        streak_at_risk=streak_at_risk,
         luchiki_balance=user.luchiki_balance,
         total_luchiki_earned=user.total_luchiki_earned,
         xp=user.xp,
@@ -398,15 +497,27 @@ async def simulate_payment(
     )
     partner_bonus = terminal.bonus_luchiki if terminal is not None else 0
 
+    if user.biometrics_status == "pending_ebs" and (
+        user.biometrics_requested_at is None
+        or (now - user.biometrics_requested_at).total_seconds()
+        >= get_settings().EBS_VERIFICATION_SECONDS
+    ):
+        user.has_biometry = True
+        user.biometrics_status = "active"
+        user.biometrics_requested_at = user.biometrics_requested_at or now
+        user.step_gosuslugi_biometry = True
+        user.step_sbol_linked = True
+
     if payload.method == "smile" and (
         not user.has_biometry or user.biometrics_status in {"paused", "none"}
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Оплата улыбкой приостановлена или биометрия не подключена в Щите безопасности",
+            detail="Оплата улыбкой приостановлена или биометрия не подключена в Настройках",
         )
 
-    streak_before = user.streak_count
+    today_msk = datetime.now(MOSCOW_TZ).date()
+    streak_before = _effective_streak(user, today_msk)
     base_luchiki = 0
     applied_bonus = 0
     luchiki_earned = 0
@@ -422,10 +533,19 @@ async def simulate_payment(
     city: CityStat | None = None
 
     if payload.method == "smile":
-        user.streak_count += 1
+        if (
+            user.last_smile_date is not None
+            and _week_start(user.last_smile_date) == _week_start(today_msk)
+        ):
+            streak_status = "unchanged"
+            user.streak_count = max(user.streak_count, streak_before)
+        else:
+            user.streak_count = streak_before + 1
+            streak_status = "incremented"
         user.max_streak = max(user.max_streak, user.streak_count)
         user.streak_at_risk = False
         user.last_smile_at = now
+        user.last_smile_date = today_msk
         user.total_smiles_count += 1
         user.step_first_payment = True
         if _is_coffee_purchase(merchant_category, merchant_name):
@@ -446,18 +566,19 @@ async def simulate_payment(
         if charity_rounding > Decimal("0.00"):
             user.charity_monthly_spent += charity_rounding
             user.total_charity_contributed += charity_rounding
-        streak_status = "incremented"
     else:
         if payload.has_smile_terminal:
             potential_streak = streak_before + 1
             multiplier = get_streak_multiplier(potential_streak)
             missed_luchiki = round(BASE_LUCHIKI_PER_SMILE * float(multiplier)) + partner_bonus
             missed_charity = _calculate_allowed_rounding(user, payload.amount)
-            if user.streak_count > 0:
+            if streak_before > 0:
                 user.streak_at_risk = True
                 streak_status = "at_risk"
         fund = await session.get(CharityFund, user.selected_fund_id) if user.selected_fund_id else None
         city = await session.scalar(select(CityStat).where(CityStat.code == user.city_code))
+
+    streak_after = user.streak_count if payload.method == "smile" else streak_before
 
     tx = Transaction(
         user_id=user.id,
@@ -473,7 +594,7 @@ async def simulate_payment(
         bonus_luchiki=applied_bonus,
         missed_luchiki=missed_luchiki,
         streak_before=streak_before,
-        streak_after=user.streak_count,
+        streak_after=streak_after,
         multiplier_applied=multiplier,
         charity_rounding_rub=charity_rounding,
         missed_charity_rub=missed_charity,
@@ -484,7 +605,19 @@ async def simulate_payment(
     await session.flush()
 
     if payload.method == "smile":
-        unlocked_achievements = await evaluate_achievements(session, user)
+        if _aggregation_mode() == "worker":
+            session.add(
+                EventOutbox(
+                    topic="achievements_evaluate",
+                    aggregate_id=user.id,
+                    payload_json=json.dumps({"user_id": user.id}),
+                )
+            )
+            unlocked_achievements = []
+        else:
+            unlocked_achievements = await evaluate_achievements(session, user)
+        await session.flush()
+        _record_luchiki_delta(session, user.id, luchiki_earned, "payment", ref_id=tx.id)
         await session.flush()
         await session.refresh(user)
 
@@ -505,7 +638,7 @@ async def simulate_payment(
         luchiki_balance=user.luchiki_balance,
         multiplier_applied=float(multiplier),
         streak_before=streak_before,
-        streak_after=user.streak_count,
+        streak_after=streak_after,
         streak_status=streak_status,
         streak_at_risk=user.streak_at_risk,
         streak_freezes=user.streak_freezes,
@@ -532,6 +665,28 @@ async def simulate_payment(
             )
         )
 
+    if _aggregation_mode() == "worker":
+        payment_facts = {
+            "user_id": user.id,
+            "method": payload.method,
+            "amount": float(payload.amount),
+            "luchiki_earned": luchiki_earned,
+            "charity_rub": float(charity_rounding),
+            "transaction_id": response.transaction_id,
+            "terminal_id": payload.terminal_id,
+            "city_code": city.code if city is not None else None,
+        }
+        _queue_payment_processed(session, payment_facts)
+        if payload.method == "smile":
+            _queue_city_smile(session, city.id if city is not None else None, payment_facts)
+            _queue_charity_donation(
+                session,
+                fund.id if fund is not None else None,
+                city.id if city is not None else None,
+                charity_rounding,
+                payment_facts,
+            )
+
     try:
         await session.commit()
     except IntegrityError:
@@ -544,13 +699,15 @@ async def simulate_payment(
                 return stored
         raise
 
+    SIMULATED_PAYMENTS.labels(method=payload.method, status="approved").inc()
+
     ws_payload = response.model_dump()
     ws_payload.pop("status", None)
     ws_payload["city_code"] = user.city_code
     ws_payload["city_smiles_per_1000"] = float(city.smiles_per_1000) if city else 0.0
     await ws_manager.send_event(user.id, "payment_processed", ws_payload)
 
-    if payload.method == "smile":
+    if payload.method == "smile" and _aggregation_mode() != "worker":
         await _advance_city_on_smile(city.id if city is not None else None)
         await _add_charity_amounts(
             fund.id if fund is not None else None,
@@ -565,7 +722,7 @@ async def redeem_reward(
     user_id: int,
     reward_id: int,
 ) -> RedeemRewardResponse:
-    user = await get_user_or_404(session, user_id)
+    user = await get_user_or_404(session, user_id, for_update=True)
     reward = await session.get(Reward, reward_id)
     if reward is None or not reward.is_active:
         raise HTTPException(
@@ -603,20 +760,39 @@ async def redeem_reward(
         )
         promo_code = f"ICE-{secrets.randbelow(900000) + 100000}"
     elif reward.reward_type == "streak_freeze":
+        freeze_delta = 2 if reward.code == "streak_freeze_pack_2" else 1
         await session.execute(
             update(User)
             .where(User.id == user.id)
-            .values(streak_freezes=User.streak_freezes + 1)
+            .values(streak_freezes=User.streak_freezes + freeze_delta)
             .execution_options(synchronize_session=False)
         )
     elif reward.reward_type == "promocode":
-        prefix = "SMK" if "самокат" in reward.title.lower() else "PRIME"
+        title_lower = reward.title.lower()
+        if "самокат" in title_lower:
+            prefix = "SMK"
+        elif "кофе" in title_lower:
+            prefix = "COFFEE"
+        elif "okko" in title_lower:
+            prefix = "OKKO"
+        else:
+            prefix = "PRIME"
         promo_code = f"{prefix}-{secrets.token_hex(3).upper()}"
     elif reward.reward_type == "charity_boost":
         fund, city = await _resolve_charity_targets(session, user)
         metadata["fund_name"] = fund.name if fund else None
+        metadata["fund_id"] = fund.id if fund else None
+        metadata["city_id"] = city.id if city else None
         if reward.charity_amount_rub > Decimal("0.00"):
-            user.total_charity_contributed += reward.charity_amount_rub
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(
+                    total_charity_contributed=User.total_charity_contributed
+                    + reward.charity_amount_rub
+                )
+                .execution_options(synchronize_session=False)
+            )
         boost_fund_id = fund.id if fund is not None else None
         boost_city_id = city.id if city is not None else None
 
@@ -631,12 +807,32 @@ async def redeem_reward(
         metadata_json=metadata,
     )
     session.add(user_reward)
-    await evaluate_achievements(session, user)
+    await session.flush()
+    _record_luchiki_delta(session, user.id, -reward.cost_luchiki, "redeem", ref_id=user_reward.id)
+
+    if _aggregation_mode() == "worker":
+        session.add(
+            EventOutbox(
+                topic="achievements_evaluate",
+                aggregate_id=user.id,
+                payload_json=json.dumps({"user_id": user.id}),
+            )
+        )
+        if boost_fund_id is not None or boost_city_id is not None:
+            _queue_charity_donation(
+                session,
+                boost_fund_id,
+                boost_city_id,
+                reward.charity_amount_rub,
+                {"user_id": user.id, "source": "charity_boost", "user_reward_id": user_reward.id},
+            )
+    else:
+        await evaluate_achievements(session, user)
     await session.commit()
     await session.refresh(user_reward)
     await session.refresh(user)
 
-    if boost_fund_id is not None or boost_city_id is not None:
+    if _aggregation_mode() != "worker" and (boost_fund_id is not None or boost_city_id is not None):
         await _add_charity_amounts(
             boost_fund_id, boost_city_id, reward.charity_amount_rub
         )
@@ -650,7 +846,7 @@ async def redeem_reward(
         luchiki_balance=user.luchiki_balance,
         streak_freezes=user.streak_freezes,
         raffle_tickets=user.raffle_tickets,
-        total_charity_contributed=float(user.total_charity_contributed),
+        total_charity_contributed=user.total_charity_contributed,
     )
 
 async def rescue_streak(
@@ -659,13 +855,33 @@ async def rescue_streak(
     action: str,
     ws_manager: BaseConnectionManager,
 ) -> StreakRescueResponse:
-    user = await get_user_or_404(session, user_id)
+    user = await get_user_or_404(session, user_id, for_update=True)
+    today_msk = datetime.now(MOSCOW_TZ).date()
+    prev_week_start = _week_start(today_msk) - timedelta(days=7)
+    live_streak = _effective_streak(user, today_msk)
+    effective_at_risk = user.streak_at_risk or (user.streak_count > 0 and live_streak == 0)
+
+    if action in ("use_freeze", "pay_luchiki") and not effective_at_risk:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Стрик не находится под угрозой сброса",
+        )
+
+    restored_date = (
+        prev_week_start
+        if user.last_smile_date is None or _week_start(user.last_smile_date) < prev_week_start
+        else user.last_smile_date
+    )
 
     if action == "use_freeze":
         spend = (
             update(User)
             .where(User.id == user.id, User.streak_freezes > 0)
-            .values(streak_freezes=User.streak_freezes - 1, streak_at_risk=False)
+            .values(
+                streak_freezes=User.streak_freezes - 1,
+                streak_at_risk=False,
+                last_smile_date=restored_date,
+            )
             .execution_options(synchronize_session=False)
         )
         spend_result = await session.execute(spend)
@@ -682,6 +898,7 @@ async def rescue_streak(
             .values(
                 luchiki_balance=User.luchiki_balance - STREAK_RESCUE_COST_LUCHIKI,
                 streak_at_risk=False,
+                last_smile_date=restored_date,
             )
             .execution_options(synchronize_session=False)
         )
@@ -694,6 +911,7 @@ async def rescue_streak(
                     f"доступно {user.luchiki_balance}"
                 ),
             )
+        _record_luchiki_delta(session, user.id, -STREAK_RESCUE_COST_LUCHIKI, "streak_rescue")
         result_status = "rescued_with_luchiki"
     else:
         user.streak_count = 0

@@ -48,10 +48,10 @@ export interface UserSummary {
   total_transactions_count: number;
   smile_share_pct: number;
   charity_rounding_enabled: boolean;
-  charity_monthly_spent: number;
-  charity_monthly_limit: number;
-  charity_monthly_remaining: number;
-  total_charity_contributed: number;
+  charity_monthly_spent: Rub;
+  charity_monthly_limit: Rub;
+  charity_monthly_remaining: Rub;
+  total_charity_contributed: Rub;
   selected_fund: FundMini | null;
   pinless_limit_rub: number;
   a11y_large_font: boolean;
@@ -65,9 +65,9 @@ export interface Story {
   badge_text: string;
   body_text: string;
   impact_metric: string;
-  total_raised_rub: number;
+  total_raised_rub: Rub;
   total_smiles: number;
-  personal_contribution_rub: number;
+  personal_contribution_rub: Rub;
   gradient_theme: 'ice' | 'emerald' | 'aurora' | 'amber' | string;
   cover_emoji: string;
   is_closed_campaign: boolean;
@@ -100,8 +100,8 @@ export interface TransactionItem {
   streak_before: number;
   streak_after: number;
   multiplier_applied: number;
-  charity_rounding_rub: number;
-  missed_charity_rub: number;
+  charity_rounding_rub: Rub;
+  missed_charity_rub: Rub;
   streak_status: string;
   created_at: string;
 }
@@ -171,7 +171,7 @@ export interface RewardItem {
   partner_name: string;
   reward_type: string;
   cost_luchiki: number;
-  charity_amount_rub: number;
+  charity_amount_rub: Rub;
   badge_text: string | null;
   icon_name: string;
 }
@@ -204,8 +204,10 @@ export interface RedeemRewardResponse {
   luchiki_balance: number;
   streak_freezes: number;
   raffle_tickets: number;
-  total_charity_contributed: number;
+  total_charity_contributed: Rub;
 }
+
+export type Rub = string;
 
 export interface CharityFund {
   id: number;
@@ -215,8 +217,8 @@ export interface CharityFund {
   description: string;
   icon_emoji: string;
   accent_color: string;
-  total_collected_rub: number;
-  goal_rub: number;
+  total_collected_rub: Rub;
+  goal_rub: Rub;
   progress_pct: number;
   supporters_count: number;
   is_selected: boolean;
@@ -229,7 +231,7 @@ export interface CityStat {
   region_badge: string;
   total_smiles: number;
   smiles_per_1000: number;
-  total_charity_rub: number;
+  total_charity_rub: Rub;
   active_users_count: number;
   goal_title: string;
   goal_progress_pct: number;
@@ -239,9 +241,9 @@ export interface CityStat {
 
 export interface CharityOverviewResponse {
   charity_rounding_enabled: boolean;
-  charity_monthly_spent: number;
-  charity_monthly_limit: number;
-  total_charity_contributed: number;
+  charity_monthly_spent: Rub;
+  charity_monthly_limit: Rub;
+  total_charity_contributed: Rub;
   selected_fund_id: number | null;
   funds: CharityFund[];
   user_city: CityStat;
@@ -278,12 +280,12 @@ export interface PaymentProcessedPayload {
   streak_status: string;
   streak_at_risk: boolean;
   streak_freezes: number;
-  charity_rounding_rub: number;
+  charity_rounding_rub: Rub;
   fund_name: string | null;
-  charity_monthly_spent: number;
-  charity_monthly_limit: number;
+  charity_monthly_spent: Rub;
+  charity_monthly_limit: Rub;
   missed_luchiki: number;
-  missed_charity_rub: number;
+  missed_charity_rub: Rub;
   rescue_cost_luchiki: number;
   xp: number;
   level: number;

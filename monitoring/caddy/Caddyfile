@@ -1,0 +1,45 @@
+{
+	email {$ACME_EMAIL:admin@dggz.tech}
+}
+
+(sbersmile_routes) {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	handle /metrics* {
+		respond 404
+	}
+
+	handle /api/* {
+		reverse_proxy lb:80
+	}
+
+	handle /ws/* {
+		reverse_proxy lb:80
+	}
+
+	handle /health* {
+		reverse_proxy lb:80
+	}
+
+	handle_path /auth/* {
+		reverse_proxy keycloak:8080
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}
+
+{$DOMAIN:sbersmile.dggz.tech} {
+	import sbersmile_routes
+}
+
+https://localhost {
+	tls internal
+	import sbersmile_routes
+}

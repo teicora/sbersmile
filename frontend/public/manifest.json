@@ -1,13 +1,13 @@
 {
   "name": "СберУлыбка — Оплата улыбкой",
   "short_name": "СберУлыбка",
-  "description": "Превращаем биометрическую оплату улыбкой в ежедневную привычку и добрые дела.",
+  "description": "Оплата улыбкой, еженедельный стрик, Лучики и доброе округление за счёт Сбера.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#070B12",
-  "theme_color": "#070B12",
+  "background_color": "#F4F7F9",
+  "theme_color": "#F4F7F9",
   "lang": "ru",
   "icons": [
     {
@@ -24,4 +24,3 @@
     }
   ]
 }
-

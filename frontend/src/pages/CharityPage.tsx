@@ -1,87 +1,129 @@
-import { useCallback, useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Check, HeartHandshake, Sparkles, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Heart, PawPrint, Trees } from 'lucide-react';
+import { SberKot } from '../components/ui/SberKot';
 import { useApp } from '../context/AppContext';
+import { DEMO_CHARITY } from '../data/demoFallback';
 import { api } from '../services/api';
-import type { CharityOverviewResponse } from '../types/api';
+import type { CharityFund, CharityOverviewResponse } from '../types/api';
+import { formatRub, rubNumber } from '../utils/money';
+
+function FundIcon({ fund }: { fund: CharityFund }) {
+  const key = `${fund.slug} ${fund.category} ${fund.name}`.toLowerCase();
+  if (key.includes('animal') || key.includes('приют') || key.includes('живот')) {
+    return <PawPrint className="w-5 h-5 text-[#08A652]" strokeWidth={2} />;
+  }
+  if (key.includes('forest') || key.includes('eco') || key.includes('лес')) {
+    return <Trees className="w-5 h-5 text-[#08A652]" strokeWidth={2} />;
+  }
+  return <Heart className="w-5 h-5 text-[#0F172A]" strokeWidth={2} />;
+}
 
 export function CharityPage() {
-  const { userId, refreshDashboard } = useApp();
+  const { userId, offlineDemo, dataVersion, refreshDashboard } = useApp();
   const [data, setData] = useState<CharityOverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [savingToggle, setSavingToggle] = useState(false);
-  const [selectingFundId, setSelectingFundId] = useState<number | null>(null);
-
-  const loadCharity = useCallback(async () => {
-    try {
-      const res = await api.getCharityOverview(userId);
-      setData(res);
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [toggling, setToggling] = useState(false);
 
   useEffect(() => {
-    void loadCharity();
-  }, [loadCharity]);
-
-  const handleToggleRounding = async () => {
-    if (!data || savingToggle) return;
-    const next = !data.charity_rounding_enabled;
-    setSavingToggle(true);
-    setData({ ...data, charity_rounding_enabled: next });
-    try {
-      await api.updateUserSettings(userId, { charity_rounding_enabled: next });
-      await refreshDashboard();
-    } finally {
-      setSavingToggle(false);
+    let cancelled = false;
+    if (offlineDemo) {
+      setData(DEMO_CHARITY);
+      return;
     }
-  };
+    api
+      .getCharityOverview(userId)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setData(DEMO_CHARITY);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, offlineDemo, dataVersion]);
 
-  const handleSelectFund = async (fundId: number) => {
-    if (!data || selectingFundId !== null || data.selected_fund_id === fundId) return;
-    setSelectingFundId(fundId);
-    try {
-      await api.selectCharityFund(fundId, userId);
-      await Promise.all([loadCharity(), refreshDashboard()]);
-    } finally {
-      setSelectingFundId(null);
-    }
-  };
-
-  if (loading && !data) {
+  if (!data) {
     return (
-      <div className="space-y-4 animate-pulse pt-1">
-        <div className="h-44 rounded-3xl bg-[#101824] border border-white/5" />
-        <div className="h-52 rounded-3xl bg-[#101824] border border-white/5" />
-        <div className="h-48 rounded-3xl bg-[#101824] border border-white/5" />
+      <div className="space-y-3 pt-4 animate-pulse">
+        <div className="h-8 w-48 rounded-xl bg-white" />
+        <div className="h-44 rounded-[24px] bg-white" />
+        <div className="h-28 rounded-[20px] bg-white" />
+        <div className="h-28 rounded-[20px] bg-white" />
       </div>
     );
   }
 
-  if (!data) return null;
+  const spent = rubNumber(data.charity_monthly_spent);
+  const limit = Math.max(1, rubNumber(data.charity_monthly_limit));
+  const limitPct = Math.min(100, Math.round((spent / limit) * 100));
+  const totalRub = rubNumber(data.total_charity_contributed);
+  const foodKg = Math.max(1, Math.round(totalRub / 62));
 
-  const limitPct = Math.min(
-    100,
-    Math.round((data.charity_monthly_spent / Math.max(1, data.charity_monthly_limit)) * 100),
-  );
-  const cityGoalPct = Math.min(100, Math.round(data.user_city.goal_progress_pct));
+  const handleToggleRounding = async () => {
+    if (toggling) return;
+    const next = !data.charity_rounding_enabled;
+    setData({ ...data, charity_rounding_enabled: next });
+    if (offlineDemo) return;
+    setToggling(true);
+    try {
+      await api.updateUserSettings(userId, { charity_rounding_enabled: next });
+      await refreshDashboard();
+    } catch {
+      setData((prev) => (prev ? { ...prev, charity_rounding_enabled: !next } : prev));
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const handleSelectFund = async (fundId: number) => {
+    if (busyId !== null) return;
+    setBusyId(fundId);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            selected_fund_id: fundId,
+            funds: prev.funds.map((f) => ({ ...f, is_selected: f.id === fundId })),
+          }
+        : prev,
+    );
+    if (offlineDemo) {
+      setBusyId(null);
+      return;
+    }
+    try {
+      await api.selectCharityFund(fundId, userId);
+      await refreshDashboard();
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
-    <div className="space-y-4">
-      <section className="dopamine-card p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#2CE651]/15 border border-[#2CE651]/30 flex items-center justify-center text-[#2CE651] shrink-0">
-              <HeartHandshake className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-extrabold text-white leading-snug">
+    <div className="space-y-4 pt-3">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-[20px] font-bold text-[#0F172A] tracking-tight">
+          Добро «СберВместе»
+        </h1>
+        <span className="px-3 py-1 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-semibold shrink-0">
+          Мой вклад: {formatRub(data.total_charity_contributed)} ₽
+        </span>
+      </div>
+
+      {/* Rounding Hero Card */}
+      <div className="rounded-[24px] bg-white border border-[#10D876]/45 p-4 shadow-card-soft space-y-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <SberKot mood="charity" className="w-14 h-14 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold text-[#0F172A] leading-5">
                 Доброе округление от Сбера
-              </h1>
-              <span className="inline-block text-[11px] font-bold text-[#2CE651] mt-0.5">
-                0 ₽ с вашего счёта
-              </span>
+              </h2>
+              <p className="text-[12px] font-semibold text-[#067A3C] mt-0.5 leading-4">
+                0 ₽ с вас · Сбер округлит чек до 10 ₽
+              </p>
             </div>
           </div>
 
@@ -89,199 +131,101 @@ export function CharityPage() {
             type="button"
             role="switch"
             aria-checked={data.charity_rounding_enabled}
-            aria-label="Включить доброе округление от Сбера"
-            disabled={savingToggle}
+            disabled={toggling}
             onClick={() => void handleToggleRounding()}
-            className={`relative w-14 h-8 rounded-full transition-colors shrink-0 p-1 ${
-              data.charity_rounding_enabled ? 'bg-[#2CE651]' : 'bg-white/15'
+            className={`relative w-[50px] h-[30px] rounded-full transition-colors duration-150 shrink-0 ${
+              data.charity_rounding_enabled ? 'bg-[#08A652]' : 'bg-[#CBD5E1]'
             }`}
           >
-            <motion.span
-              layout
-              transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-              className={`block w-6 h-6 rounded-full bg-[#070B12] shadow ${
-                data.charity_rounding_enabled ? 'ml-auto' : 'ml-0'
+            <span
+              className={`absolute top-[3px] left-[3px] w-6 h-6 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                data.charity_rounding_enabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
         </div>
 
-        <p className="text-xs text-slate-300 leading-relaxed">
-          С вашего счёта списывается ровно сумма чека (0 ₽ сверху). Сбер сам округляет чек до
-          10 ₽ и отправляет разницу в фонд.
-        </p>
-
-        <div className="rounded-2xl bg-[#070B12] border border-white/10 p-3.5 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400">Подарено банком в этом месяце</span>
-            <span className="font-extrabold text-[#38BDF8]">
-              {data.charity_monthly_spent} ₽ / {data.charity_monthly_limit} ₽
+        {/* Monthly Bank Limit Box */}
+        <div className="rounded-[16px] bg-[#F4F7F9] px-3.5 py-3 space-y-2">
+          <div className="flex items-center justify-between text-[12px]">
+            <span className="text-[#475569] font-medium">Подарено банком за месяц</span>
+            <span className="font-bold text-[#067A3C]">
+              {formatRub(data.charity_monthly_spent)} ₽ / {formatRub(data.charity_monthly_limit)} ₽
             </span>
           </div>
-          <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${limitPct}%` }}
-              transition={{ duration: 0.6 }}
-              className="h-full rounded-full bg-gradient-to-r from-[#21A038] via-[#2CE651] to-[#38BDF8]"
+          <div className="h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-brand transition-all duration-300"
+              style={{ width: `${limitPct}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] pt-0.5">
-            <span className="text-slate-400">Всего вы «наулыбали» на добро:</span>
-            <span className="inline-flex items-center gap-1 font-bold text-[#2CE651]">
-              <Sparkles className="w-3 h-3" />
-              {data.total_charity_contributed.toLocaleString('ru-RU')} ₽
-            </span>
-          </div>
+          <p className="text-[11px] text-[#64748B] leading-4">
+            Чек 243 ₽ → с вас ровно 243 ₽ · Ваши {formatRub(data.total_charity_contributed)} ₽ ={' '}
+            {foodKg} кг корма для приюта
+          </p>
         </div>
-      </section>
+      </div>
 
+      {/* Funds List */}
       <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-0.5">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Фонд «СберВместе»
-          </h2>
-          <span className="text-[11px] text-slate-400">Выберите получателя</span>
-        </div>
+        <h2 className="text-[15px] font-bold text-[#0F172A]">Фонд «СберВместе»</h2>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {data.funds.map((fund) => {
-            const isSelected = fund.is_selected;
+            const selected = fund.is_selected || fund.id === data.selected_fund_id;
             return (
-              <button
+              <div
                 key={fund.id}
-                type="button"
-                disabled={selectingFundId === fund.id}
                 onClick={() => void handleSelectFund(fund.id)}
-                className={`w-full text-left dopamine-card p-4 space-y-2.5 transition ${
-                  isSelected
-                    ? 'border-[#2CE651]/60 bg-[#102219] shadow-sber-glow'
-                    : 'hover:border-white/25'
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') void handleSelectFund(fund.id);
+                }}
+                className={`rounded-[20px] p-4 space-y-3 cursor-pointer transition active:scale-[0.99] ${
+                  selected
+                    ? 'bg-[#F0FDF5] border-2 border-[#08A652]'
+                    : 'sber-card hover:border-[#08A652]/35'
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span className="w-10 h-10 rounded-2xl bg-[#070B12] border border-white/10 flex items-center justify-center text-xl shrink-0">
-                      {fund.icon_emoji}
-                    </span>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 ${
+                        selected ? 'bg-[#DCFCE7]' : 'bg-[#F4F7F9]'
+                      }`}
+                    >
+                      <FundIcon fund={fund} />
+                    </div>
                     <div className="min-w-0">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#38BDF8]">
-                        {fund.category}
-                      </span>
-                      <h3 className="text-sm font-bold text-white leading-snug">
-                        {fund.name}
-                      </h3>
-                      <p className="text-xs text-slate-400 line-clamp-2 mt-0.5">
-                        {fund.description}
+                      <p className="text-[14px] font-bold text-[#0F172A] truncate">{fund.name}</p>
+                      <p className="text-[12px] text-[#64748B] truncate mt-0.5">
+                        {formatRub(fund.total_collected_rub)} из {formatRub(fund.goal_rub)} ₽ ·{' '}
+                        {fund.supporters_count.toLocaleString('ru-RU')} чел.
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border ${
-                      isSelected
-                        ? 'bg-[#2CE651] border-[#2CE651] text-[#070B12]'
-                        : 'border-white/20 bg-white/5'
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold shrink-0 ${
+                      selected
+                        ? 'bg-[#DCFCE7] text-[#067A3C]'
+                        : 'text-[#475569] hover:text-[#08A652]'
                     }`}
                   >
-                    {isSelected && <Check className="w-3.5 h-3.5" />}
+                    {selected ? 'Выбран' : 'Выбрать'}
                   </span>
                 </div>
 
-                <div className="space-y-1">
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                    <div
-                      style={{ width: `${Math.min(100, fund.progress_pct)}%` }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#21A038] to-[#38BDF8]"
-                    />
-                  </div>
-                  <div className="flex justify-between text-[11px] text-slate-400">
-                    <span>
-                      Собрано {fund.total_collected_rub.toLocaleString('ru-RU')} ₽
-                    </span>
-                    <span className="font-semibold text-slate-300">
-                      {fund.progress_pct}% из {fund.goal_rub.toLocaleString('ru-RU')} ₽
-                    </span>
-                  </div>
+                <div className="h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-brand transition-all duration-300"
+                    style={{ width: `${Math.min(100, fund.progress_pct)}%` }}
+                  />
                 </div>
-              </button>
+              </div>
             );
           })}
-        </div>
-      </section>
-
-      <section className="dopamine-card p-5 space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-300" />
-              <h2 className="text-sm font-extrabold text-white">
-                Цель города · {data.user_city.name}
-              </h2>
-            </div>
-            <span className="text-xs font-extrabold text-[#2CE651]">{cityGoalPct}%</span>
-          </div>
-          <p className="text-xs text-slate-300">
-            {data.user_city.goal_title}:{' '}
-            <strong className="text-white">{cityGoalPct}%</strong>
-          </p>
-          <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${cityGoalPct}%` }}
-              transition={{ duration: 0.7 }}
-              className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#2CE651]"
-            />
-          </div>
-        </div>
-
-        <div className="pt-3 border-t border-white/10 space-y-2">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Битва городов
-            </h3>
-            <span className="text-[11px] text-[#38BDF8]">Улыбок на 1000 жителей</span>
-          </div>
-
-          <div className="space-y-1.5">
-            {data.cities.map((city) => (
-              <div
-                key={city.code}
-                className={`rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2 border ${
-                  city.is_user_city
-                    ? 'bg-[#21A038]/15 border-[#2CE651]/40'
-                    : 'bg-[#070B12] border-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
-                      city.rank === 1
-                        ? 'bg-amber-400 text-[#070B12]'
-                        : 'bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    {city.rank}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-white truncate">
-                      {city.name}
-                      {city.is_user_city && (
-                        <span className="ml-1.5 text-[10px] text-[#2CE651]">· Вы</span>
-                      )}
-                    </p>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {city.total_smiles.toLocaleString('ru-RU')} улыбок всего
-                    </p>
-                  </div>
-                </div>
-
-                <span className="text-xs font-extrabold text-[#38BDF8] shrink-0">
-                  {city.smiles_per_1000.toFixed(1)}
-                </span>
-              </div>
-            ))}
-          </div>
         </div>
       </section>
     </div>

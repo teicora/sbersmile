@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.rate_limit import check_rate_limit_factory
+from app.core.security import user_id_from_token_or_path
 from app.db.session import get_db
 from app.models.reward import Reward, UserReward
 from app.schemas.gamification import (
@@ -11,6 +13,7 @@ from app.schemas.gamification import (
     StreakRescueRequest,
     StreakRescueResponse,
 )
+from app.services.cache import cached_json_or
 from app.services.gamification import (
     get_user_or_404,
     redeem_reward,
@@ -22,21 +25,30 @@ from app.services.ws_manager import ws_manager
 
 router = APIRouter(tags=["rewards-and-streak"])
 
-@router.get(
-    "/rewards",
-    response_model=RewardsListResponse,
-    summary="Витрина «Лукошка» и баланс пользователя",
-)
-async def list_rewards(
-    user_id: int | None = Query(default=None),
-    db: AsyncSession = Depends(get_db),
-) -> RewardsListResponse:
+async def _load_reward_catalog(db: AsyncSession) -> list[dict]:
     rewards = list(
         await db.scalars(
             select(Reward)
             .where(Reward.is_active.is_(True))
             .order_by(Reward.sort_order, Reward.id)
         )
+    )
+    return [serialize_reward(r).model_dump(mode="json") for r in rewards]
+
+@router.get(
+    "/rewards",
+    response_model=RewardsListResponse,
+    summary="Витрина «Лукошка» и баланс пользователя",
+)
+async def list_rewards(
+    request: Request,
+    user_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> RewardsListResponse:
+    catalog = await cached_json_or(
+        "rewards:catalog",
+        lambda: _load_reward_catalog(db),
+        ttl_seconds=60,
     )
 
     luchiki_balance = None
@@ -45,6 +57,7 @@ async def list_rewards(
     redeemed_rewards = []
 
     if user_id is not None:
+        user_id = await user_id_from_token_or_path(db, request, user_id)
         user = await get_user_or_404(db, user_id)
         luchiki_balance = user.luchiki_balance
         streak_freezes = user.streak_freezes
@@ -63,7 +76,7 @@ async def list_rewards(
         luchiki_balance=luchiki_balance,
         streak_freezes=streak_freezes,
         raffle_tickets=raffle_tickets,
-        rewards=[serialize_reward(r) for r in rewards],
+        rewards=catalog,
         redeemed_rewards=redeemed_rewards,
     )
 
@@ -71,20 +84,26 @@ async def list_rewards(
     "/rewards/redeem",
     response_model=RedeemRewardResponse,
     summary="Купить награду в «Лукошке» за Лучики",
+    dependencies=[Depends(check_rate_limit_factory("redeem"))],
 )
 async def redeem_lukoshko_reward(
+    request: Request,
     payload: RedeemRewardRequest,
     db: AsyncSession = Depends(get_db),
 ) -> RedeemRewardResponse:
-    return await redeem_reward(db, payload.user_id, payload.reward_id)
+    user_id = await user_id_from_token_or_path(db, request, payload.user_id)
+    return await redeem_reward(db, user_id, payload.reward_id)
 
 @router.post(
     "/streak/rescue",
     response_model=StreakRescueResponse,
     summary="Спасти стрик заморозкой или 30 Лучиками",
+    dependencies=[Depends(check_rate_limit_factory("rescue"))],
 )
 async def rescue_user_streak(
+    request: Request,
     payload: StreakRescueRequest,
     db: AsyncSession = Depends(get_db),
 ) -> StreakRescueResponse:
-    return await rescue_streak(db, payload.user_id, payload.action, ws_manager)
+    user_id = await user_id_from_token_or_path(db, request, payload.user_id)
+    return await rescue_streak(db, user_id, payload.action, ws_manager)

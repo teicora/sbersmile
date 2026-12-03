@@ -2,6 +2,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from app.schemas.transaction import TransactionOut
+from app.schemas.money import Rub
 from app.schemas.user import UserSummaryOut
 
 class CharityFundOut(BaseModel):
@@ -13,8 +14,8 @@ class CharityFundOut(BaseModel):
     description: str
     icon_emoji: str
     accent_color: str
-    total_collected_rub: float
-    goal_rub: float
+    total_collected_rub: Rub
+    goal_rub: Rub
     progress_pct: float
     supporters_count: int
     is_selected: bool = False
@@ -27,7 +28,7 @@ class CityStatOut(BaseModel):
     region_badge: str
     total_smiles: int
     smiles_per_1000: float
-    total_charity_rub: float
+    total_charity_rub: Rub
     active_users_count: int
     goal_title: str
     goal_progress_pct: float
@@ -42,9 +43,9 @@ class StoryOut(BaseModel):
     badge_text: str
     body_text: str
     impact_metric: str
-    total_raised_rub: float
+    total_raised_rub: Rub
     total_smiles: int
-    personal_contribution_rub: float
+    personal_contribution_rub: Rub
     gradient_theme: str
     cover_emoji: str
     is_closed_campaign: bool
@@ -71,9 +72,9 @@ class DashboardResponse(BaseModel):
 class CharityOverviewResponse(BaseModel):
 
     charity_rounding_enabled: bool
-    charity_monthly_spent: float
-    charity_monthly_limit: float
-    total_charity_contributed: float
+    charity_monthly_spent: Rub
+    charity_monthly_limit: Rub
+    total_charity_contributed: Rub
     selected_fund_id: int | None = None
     funds: list[CharityFundOut]
     user_city: CityStatOut

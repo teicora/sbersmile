@@ -1,0 +1,137 @@
+{
+  "title": "СберУлыбка — аналитический контур (ClickHouse)",
+  "uid": "sbersmile-analytics",
+  "tags": [
+    "sbersmile",
+    "analytics"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "MAU — активные клиенты за месяц (события)",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toStartOfMonth(occurred_at) AS time, uniqExact(user_id) AS mau FROM analytics.payments FINAL WHERE occurred_at > now() - INTERVAL 6 MONTH GROUP BY time ORDER BY time",
+          "queryType": "sql",
+          "editorMode": "code",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Оплаты по дням (Kafka-копия)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toStartOfDay(occurred_at) AS time, count() AS payments FROM analytics.payments FINAL WHERE occurred_at > now() - INTERVAL 30 DAY GROUP BY time ORDER BY time",
+          "queryType": "sql",
+          "editorMode": "code",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Добрые округления, ₽ (день)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toStartOfDay(occurred_at) AS time, round(sum(charity_rub), 2) AS charity FROM analytics.payments FINAL WHERE occurred_at > now() - INTERVAL 30 DAY GROUP BY time ORDER BY time",
+          "queryType": "sql",
+          "editorMode": "code",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Продуктовые события по типам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT toStartOfDay(occurred_at) AS time, type, count() AS cnt FROM analytics.events FINAL WHERE occurred_at > now() - INTERVAL 30 DAY GROUP BY time, type ORDER BY time",
+          "queryType": "sql",
+          "editorMode": "code",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Неделя-к-неделе Retention (когорты первой оплаты)",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH cohorts AS (SELECT user_id, toStartOfWeek(min(occurred_at)) AS cohort FROM analytics.payments FINAL GROUP BY user_id), activity AS (SELECT user_id, toStartOfWeek(occurred_at) AS act_week FROM analytics.payments FINAL GROUP BY user_id, act_week) SELECT c.cohort AS cohortWeek, uniqExact(c.user_id) AS cohortSize, countIf(a.act_week = c.cohort + INTERVAL 1 WEEK) AS week1, round(countIf(a.act_week = c.cohort + INTERVAL 1 WEEK) / uniqExact(c.user_id), 3) AS week1Rate, countIf(a.act_week = c.cohort + INTERVAL 2 WEEK) AS week2, round(countIf(a.act_week = c.cohort + INTERVAL 2 WEEK) / uniqExact(c.user_id), 3) AS week2Rate FROM cohorts c LEFT JOIN activity a ON a.user_id = c.user_id GROUP BY cohortWeek ORDER BY cohortWeek DESC LIMIT 12",
+          "queryType": "sql",
+          "editorMode": "code",
+          "format": 1
+        }
+      ]
+    }
+  ]
+}

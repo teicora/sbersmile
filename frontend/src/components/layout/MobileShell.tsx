@@ -1,123 +1,177 @@
 import type { ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Gift, Heart, Home, MapPin, Sparkles, Zap } from 'lucide-react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Bell, Gift, Heart, Home, MapPin, Route, Sparkles, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Главная', icon: Home },
   { to: '/map', label: 'Карта', icon: MapPin },
-  { to: '/rewards', label: 'Призы', icon: Gift },
+  { to: '/path', label: 'Путь', icon: Route },
   { to: '/charity', label: 'Добро', icon: Heart },
-] as const;
+  { to: '/rewards', label: 'Лучики', icon: Gift },
+];
+
+const DETAIL_ROUTES = ['/profile', '/settings', '/guide', '/onboarding'];
 
 export function MobileShell({ children }: { children: ReactNode }) {
-  const { dashboard, wsStatus } = useApp();
+  const { dashboard, offlineDemo, logout, wsStatus, liveToast, dismissToast } = useApp();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const isDetailRoute = DETAIL_ROUTES.some((r) => location.pathname.startsWith(r));
+  const isPathRoute = location.pathname === '/path';
+  const showTopHeader = location.pathname === '/';
+
   const user = dashboard?.user;
 
-  const steps = user?.connection_steps;
-  const incompleteSteps =
-    steps &&
-    !(
-      steps.step_gosuslugi_biometry &&
-      steps.step_sbol_linked &&
-      steps.step_first_payment
-    );
-
   return (
-    <div className="min-h-dvh bg-[#05080F] text-slate-100 flex justify-center">
-      <div className="w-full max-w-[430px] min-h-dvh bg-[#070B12] relative flex flex-col sm:border-x sm:border-white/10 shadow-2xl">
-        <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#070B12]/85 border-b border-white/5 px-4 py-3 flex items-center justify-between gap-2">
-          <Link
-            to="/guide"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#101824] border border-[#38BDF8]/30 text-xs font-semibold text-slate-100 hover:border-[#2CE651]/60 transition active:scale-95"
-          >
-            <Zap className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Как подключить</span>
-            {incompleteSteps && (
-              <span className="w-2 h-2 rounded-full bg-[#2CE651] animate-pulse" />
-            )}
-          </Link>
-
-          <div className="flex items-center gap-2">
-            <Link
-              to="/rewards"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#101824] border border-white/10 text-xs font-bold text-[#2CE651] hover:border-[#2CE651]/50 transition"
-              title="Баланс Лучиков"
+    <div
+      className={`min-h-dvh flex flex-col items-center ${
+        isPathRoute ? 'bg-[#071912]' : 'bg-[#F4F7F9]'
+      }`}
+    >
+      <div
+        className={`w-full max-w-[430px] min-h-dvh flex flex-col relative ${
+          isPathRoute ? 'bg-gradient-path-night text-white' : 'bg-[#F4F7F9] text-[#0F172A]'
+        }`}
+      >
+        <AnimatePresence>
+          {liveToast && (
+            <motion.div
+              initial={{ opacity: 0, y: -16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -16 }}
+              className="fixed top-3 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[398px] z-50 rounded-2xl bg-[#0B131E] text-white px-4 py-3 shadow-floating flex items-center justify-between gap-2.5"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>{user?.luchiki_balance ?? '—'}</span>
-            </Link>
-
-            <Link
-              to="/profile"
-              className="relative w-9 h-9 rounded-full bg-gradient-to-br from-[#21A038] to-[#38BDF8] p-[1.5px] transition active:scale-95"
-              title="Профиль, бейджи и Щит безопасности"
-            >
-              <div className="w-full h-full rounded-full bg-[#101824] flex items-center justify-center text-xs font-bold text-white">
-                {user?.avatar_initials ?? 'СБ'}
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-[#10D876] shrink-0" />
+                <p className="text-[12px] font-semibold leading-4">{liveToast}</p>
               </div>
-              <span
-                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#070B12] ${
-                  wsStatus === 'connected'
-                    ? 'bg-[#2CE651]'
-                    : wsStatus === 'reconnecting'
-                      ? 'bg-amber-400 animate-pulse'
-                      : 'bg-slate-500'
-                }`}
-                title={
-                  wsStatus === 'connected'
-                    ? 'Live WebSocket подключён'
-                    : 'Подключение к терминалу...'
-                }
-              />
-            </Link>
-          </div>
-        </header>
+              <button
+                type="button"
+                onClick={dismissToast}
+                aria-label="Закрыть уведомление"
+                className="text-white/70 hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        <main className="flex-1 px-4 pt-3 pb-24 space-y-4 overflow-x-hidden">
+        {offlineDemo && !isPathRoute && (
+          <div className="px-4 pt-2">
+            <div className="rounded-xl bg-[#E6F9EE] border border-[#10D876]/35 px-3 py-1.5 text-[11px] font-medium text-[#067A3C] flex items-center justify-between gap-2">
+              <span>Гостевой / демо-режим</span>
+              <button
+                type="button"
+                onClick={logout}
+                className="font-bold underline underline-offset-2"
+              >
+                Войти ›
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showTopHeader && (
+          <header className="sticky top-0 z-30 bg-[#F4F7F9]/90 backdrop-blur-md px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/profile')}
+              className="flex items-center gap-2.5 min-w-0 text-left group active:scale-[0.98] transition-transform"
+            >
+              <div className="relative shrink-0">
+                <div className="w-10 h-10 rounded-full bg-gradient-brand text-white font-bold text-[15px] flex items-center justify-center shadow-sm">
+                  {user?.avatar_initials ?? 'А'}
+                </div>
+                {!offlineDemo && (
+                  <span
+                    title={
+                      wsStatus === 'connected'
+                        ? 'Подключено к терминалам в реальном времени'
+                        : 'Подключение к серверу событий…'
+                    }
+                    className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#F4F7F9] ${
+                      wsStatus === 'connected' ? 'bg-[#10D876]' : 'bg-[#FFB800] animate-pulse'
+                    }`}
+                  />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[15px] font-bold text-[#0F172A] leading-tight truncate">
+                  {user?.full_name ?? 'Алексей'}
+                </p>
+                <p className="text-[12px] text-[#64748B] leading-tight truncate group-hover:text-[#08A652] transition-colors">
+                  {user?.city_name ?? 'Якутск'} · Профиль ›
+                </p>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/rewards')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-semibold active:scale-[0.97] transition"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#FF8A00]" />
+                <span>{user?.luchiki_balance ?? 0} Лучиков</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/settings')}
+                aria-label="Уведомления и настройки"
+                className="w-9 h-9 rounded-full bg-white border border-[#E6EDF3] flex items-center justify-center text-[#0F172A] hover:border-[#08A652]/40 active:scale-[0.96] transition"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+        )}
+
+        <main
+          className={`flex-1 ${
+            isPathRoute ? '' : isDetailRoute ? 'px-4 pb-8' : 'px-4 pb-24'
+          }`}
+        >
           {children}
         </main>
 
-        <nav
-          aria-label="Основная навигация"
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 backdrop-blur-xl bg-[#070B12]/90 border-t border-white/10 px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]"
-        >
-          <ul className="grid grid-cols-4 gap-1">
-            {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
-              const isActive =
-                to === '/'
-                  ? location.pathname === '/'
-                  : location.pathname.startsWith(to);
-
-              return (
-                <li key={to}>
-                  <NavLink
-                    to={to}
-                    className={`relative flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
-                      isActive
-                        ? 'text-[#2CE651]'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="bottom-nav-pill"
-                        transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                        className="absolute inset-0 bg-[#2CE651]/10 border border-[#2CE651]/25 rounded-2xl"
-                      />
-                    )}
-                    <Icon className="relative w-5 h-5" />
-                    <span className="relative text-[11px] font-semibold mt-0.5">
-                      {label}
-                    </span>
-                  </NavLink>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+        {!isDetailRoute && (
+          <nav
+            aria-label="Основная навигация"
+            className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 backdrop-blur-lg border-t border-[#E6EDF3] px-2 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]"
+          >
+            <div className="grid grid-cols-5 gap-1">
+              {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={to === '/'}
+                  className={({ isActive }) =>
+                    `flex flex-col items-center justify-center gap-1 py-1 rounded-2xl transition-colors ${
+                      isActive ? 'text-[#08A652]' : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <span
+                        className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+                          isActive ? 'bg-[#E6F9EE]' : 'bg-transparent'
+                        }`}
+                      >
+                        <Icon className="w-[19px] h-[19px]" strokeWidth={isActive ? 2.2 : 1.8} />
+                      </span>
+                      <span className="text-[10px] font-semibold leading-3">{label}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </div>
+          </nav>
+        )}
       </div>
     </div>
   );

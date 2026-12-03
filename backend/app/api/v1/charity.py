@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import user_id_from_token_or_path
 from app.db.session import get_db
 from app.models.charity import CharityFund
 from app.models.city import CityStat
@@ -21,9 +22,11 @@ router = APIRouter(tags=["charity"])
     summary="Фонды, личный вклад и таблица «Битвы городов»",
 )
 async def get_charity_overview(
+    request: Request,
     user_id: int,
     db: AsyncSession = Depends(get_db),
 ) -> CharityOverviewResponse:
+    user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
 
     fund_rows = list(
@@ -85,6 +88,11 @@ async def get_charity_overview(
             user_city_out = item
 
     if user_city_out is None:
+        if not cities:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Справочник городов не инициализирован",
+            )
         user_city_out = cities[0]
 
     return CharityOverviewResponse(
@@ -104,11 +112,13 @@ async def get_charity_overview(
     summary="Выбрать фонд «СберВместе» для добрых округлений",
 )
 async def select_charity_fund(
+    request: Request,
     fund_id: int,
     payload: SelectFundRequest,
     db: AsyncSession = Depends(get_db),
 ) -> CharityFundOut:
-    user = await get_user_or_404(db, payload.user_id)
+    user_id = await user_id_from_token_or_path(db, request, payload.user_id)
+    user = await get_user_or_404(db, user_id)
     fund = await db.get(CharityFund, fund_id)
     if fund is None or not fund.is_active:
         raise HTTPException(

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import user_id_from_token_or_path
 from app.db.session import get_db
 from app.models.city import CityStat
 from app.models.story import Story
@@ -22,9 +23,11 @@ router = APIRouter(tags=["dashboard"])
     summary="Данные для главного экрана",
 )
 async def get_dashboard(
+    request: Request,
     user_id: int,
     db: AsyncSession = Depends(get_db),
 ) -> DashboardResponse:
+    user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
     user_summary = await build_user_summary(db, user)
 

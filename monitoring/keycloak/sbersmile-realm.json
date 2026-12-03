@@ -1,0 +1,155 @@
+{
+  "realm": "sbersmile",
+  "enabled": true,
+  "accessTokenLifespan": 900,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "operator",
+        "description": "Оператор стенда и эмулятора терминала"
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "+79140000001",
+      "enabled": true,
+      "email": "alexey@sbersmile.demo",
+      "firstName": "Алексей",
+      "lastName": "Снежин",
+      "attributes": {
+        "app_user_id": "1"
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo1234",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "+79160000002",
+      "enabled": true,
+      "email": "maria@sbersmile.demo",
+      "firstName": "Мария",
+      "lastName": "Полярная",
+      "attributes": {
+        "app_user_id": "2"
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo1234",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "operator",
+      "enabled": true,
+      "firstName": "Оператор",
+      "lastName": "Стенда",
+      "realmRoles": [
+        "operator"
+      ],
+      "attributes": {
+        "app_user_id": "0"
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "operator123",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "pwa",
+      "name": "СберУлыбка PWA",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "protocol": "openid-connect",
+      "attributes": {
+        "post.logout.redirect.uris": "+"
+      },
+      "protocolMappers": [
+        {
+          "name": "app_user_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "app_user_id",
+            "claim.name": "app_user_id",
+            "jsonType.label": "String",
+            "idToken.claim": "true",
+            "accessToken.claim": "true"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "basic",
+        "web-origins"
+      ],
+      "webOrigins": [
+        "https://sbersmile.dggz.tech",
+        "https://localhost",
+        "http://localhost:5173",
+        "http://localhost:5174"
+      ],
+      "redirectUris": [
+        "https://sbersmile.dggz.tech/*",
+        "http://localhost:5173/*",
+        "https://localhost/*",
+        "http://localhost/*"
+      ]
+    },
+    {
+      "clientId": "terminal-emulator",
+      "name": "Эмулятор биотерминала",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "app_user_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "app_user_id",
+            "claim.name": "app_user_id",
+            "jsonType.label": "String",
+            "idToken.claim": "true",
+            "accessToken.claim": "true"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174"
+      ]
+    }
+  ]
+}

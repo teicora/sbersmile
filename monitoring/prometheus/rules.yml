@@ -1,0 +1,51 @@
+groups:
+  - name: sbersmile
+    rules:
+      - alert: SbersmileDLQNotEmpty
+        expr: sbersmile_worker_consumer_dlq_total > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DLQ воркера непустая"
+          description: "События ушли в DLQ после исчерпания ретраев: {{ $value }}"
+
+      - alert: SbersmileOutboxBacklogGrowing
+        expr: sbersmile_worker_outbox_backlog > 500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox копится: relay не успевает или остановлен"
+
+      - alert: SbersmileOutboxKafkaBacklogGrowing
+        expr: sbersmile_worker_outbox_kafka_backlog > 500
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka-релей отстаёт"
+
+      - alert: SbersmileWSPendingStuck
+        expr: sbersmile_worker_stream_pending_entries > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Много неподтверждённых записей в consumer group"
+
+      - alert: SbersmileHighErrorRate
+        expr: sum(rate(http_requests_status_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_status_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Доля 5xx выше 5% за 5 минут"
+
+      - alert: SbersmileBackendDown
+        expr: up{job="sbersmile-backend"} == 0 or up{job="sbersmile-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Скрейп недоступен: backend или worker не отвечают"

@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,6 +19,9 @@ class User(Base):
 
     has_biometry: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     biometrics_status: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
+    biometrics_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     onboarding_branch: Mapped[str | None] = mapped_column(String(32), nullable=True)
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     step_gosuslugi_biometry: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -65,6 +68,7 @@ class User(Base):
     )
 
     last_smile_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_smile_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )

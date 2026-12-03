@@ -1,404 +1,514 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Check,
-  CheckCircle2,
-  ChevronDown,
+  Clock,
+  Copy,
   ExternalLink,
-  Info,
-  MapPin,
+  Loader2,
   Play,
   ShieldCheck,
-  Sparkles,
-  Video,
-  FileText,
+  X,
 } from 'lucide-react';
+import { PhoneInput } from '../components/ui/PhoneInput';
+import { SberButton } from '../components/ui/SberButton';
 import { useApp } from '../context/AppContext';
+import { DEMO_GUIDE } from '../data/demoFallback';
 import { api } from '../services/api';
-import type { ConnectionSteps } from '../types/api';
+import type { ConnectionSteps, GuideResponse } from '../types/api';
+import { isCompleteRuPhone } from '../utils/phone';
 
-type GuideFormat = 'text' | 'video';
-
-const FAQ_ITEMS = [
-  {
-    q: 'Хранится ли моё фото на терминалах или в магазинах?',
-    a: 'Нет. Ваше лицо преобразуется в обезличенный математический вектор в государственной ЕБС. Магазин получает только подтверждение оплаты — как при касании картой.',
-  },
-  {
-    q: 'Можно ли обмануть терминал фотографией или видео с телефона?',
-    a: 'Нет. Камеры терминалов Сбера оснащены 3D-датчиками глубины и Liveness-проверкой: они определяют объём живого лица и мгновенно блокируют фото и экраны.',
-  },
-  {
-    q: 'Как быстро отключить, если я передумаю?',
-    a: 'В разделе «Профиль → Щит безопасности» можно поставить оплату по биометрии на паузу одним касанием или полностью отозвать согласие.',
-  },
-];
+interface BiometricsState {
+  status: string;
+  has_biometry: boolean;
+  seconds_left: number;
+  verification_delay_seconds: number;
+}
 
 export function GuidePage() {
-  const { userId, dashboard, refreshDashboard } = useApp();
-  const [format, setFormat] = useState<GuideFormat>('text');
-  const [savingKey, setSavingKey] = useState<keyof ConnectionSteps | null>(null);
-  const [videoMissing, setVideoMissing] = useState(false);
-  const [videoPreviewActive, setVideoPreviewActive] = useState(false);
+  const { userId, dashboard, offlineDemo, dataVersion, refreshDashboard } = useApp();
+  const navigate = useNavigate();
+
+  const [guide, setGuide] = useState<GuideResponse>(DEMO_GUIDE);
+  const [steps, setSteps] = useState<ConnectionSteps>(
+    dashboard?.user.connection_steps ?? {
+      step_gosuslugi_biometry: false,
+      step_sbol_linked: false,
+      step_first_payment: false,
+    },
+  );
+  const [bioState, setBioState] = useState<BiometricsState>({
+    status: dashboard?.user.biometrics_status ?? 'none',
+    has_biometry: dashboard?.user.has_biometry ?? false,
+    seconds_left: 0,
+    verification_delay_seconds: 12,
+  });
+  const [requestingBio, setRequestingBio] = useState(false);
+  const [bioError, setBioError] = useState<string | null>(null);
   const [deeplinkHint, setDeeplinkHint] = useState<string | null>(null);
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const steps: ConnectionSteps = dashboard?.user.connection_steps ?? {
-    step_gosuslugi_biometry: false,
-    step_sbol_linked: false,
-    step_first_payment: false,
-  };
+  const [parentModalOpen, setParentModalOpen] = useState(false);
+  const [parentPhone, setParentPhone] = useState('');
+  const [parentBusy, setParentBusy] = useState(false);
+  const [parentLink, setParentLink] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
-  const completedCount = [
-    steps.step_gosuslugi_biometry,
-    steps.step_sbol_linked,
-    steps.step_first_payment,
-  ].filter(Boolean).length;
+  useEffect(() => {
+    if (dashboard?.user.connection_steps) {
+      setSteps(dashboard.user.connection_steps);
+    }
+  }, [dashboard?.user.connection_steps]);
 
-  const toggleStep = async (key: keyof ConnectionSteps) => {
-    if (savingKey) return;
-    setSavingKey(key);
+  useEffect(() => {
+    if (offlineDemo) return;
+    let cancelled = false;
+    api
+      .getGuide()
+      .then((res) => {
+        if (!cancelled) setGuide(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGuide(DEMO_GUIDE);
+      });
+    api
+      .getBiometricsState(userId)
+      .then((state) => {
+        if (!cancelled) setBioState(state);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [offlineDemo, userId, dataVersion]);
+
+  useEffect(() => {
+    if (offlineDemo) return;
+    if (bioState.status !== 'pending_ebs') return;
+
+    const tickTimer = window.setInterval(() => {
+      setBioState((prev) =>
+        prev.status === 'pending_ebs'
+          ? { ...prev, seconds_left: Math.max(0, prev.seconds_left - 1) }
+          : prev,
+      );
+    }, 1000);
+
+    const pollTimer = window.setInterval(async () => {
+      try {
+        const fresh = await api.getBiometricsState(userId);
+        setBioState(fresh);
+        if (fresh.status === 'active') {
+          window.clearInterval(pollTimer);
+          window.clearInterval(tickTimer);
+          await refreshDashboard();
+        }
+      } catch {
+        return;
+      }
+    }, 2000);
+
+    return () => {
+      window.clearInterval(tickTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [bioState.status, offlineDemo, userId, refreshDashboard]);
+
+  const handleRequestBiometrics = async () => {
+    if (requestingBio) return;
+    setBioError(null);
+    setRequestingBio(true);
+
+    if (offlineDemo) {
+      setBioState({
+        status: 'pending_ebs',
+        has_biometry: false,
+        seconds_left: 5,
+        verification_delay_seconds: 5,
+      });
+      setRequestingBio(false);
+      window.setTimeout(() => {
+        setBioState({
+          status: 'active',
+          has_biometry: true,
+          seconds_left: 0,
+          verification_delay_seconds: 5,
+        });
+        setSteps((prev) => ({
+          ...prev,
+          step_gosuslugi_biometry: true,
+          step_sbol_linked: true,
+        }));
+      }, 5000);
+      return;
+    }
+
     try {
-      await api.updateConnectionSteps(userId, { [key]: !steps[key] });
+      const next = await api.requestBiometrics(userId);
+      setBioState(next);
       await refreshDashboard();
+    } catch (err) {
+      setBioError(err instanceof Error ? err.message : 'Не удалось отправить запрос в ЕБС');
     } finally {
-      setSavingKey(null);
+      setRequestingBio(false);
     }
   };
 
-  const handleGosuslugiAction = () => {
-    setDeeplinkHint(
-      'Переход в «Госуслуги Биометрия» (демо): сделайте селфи и произнесите 3 цифры — займёт 2 минуты.',
-    );
-    window.setTimeout(() => setDeeplinkHint(null), 5000);
+  const handleParentSubmit = async () => {
+    if (!parentPhone.trim() || parentBusy) return;
+    setParentBusy(true);
+    try {
+      if (offlineDemo) {
+        setParentLink('https://online.sberbank.ru/smile/parent-consent/PCR-001-2026');
+      } else {
+        const res = await api.requestParentConsent(userId, parentPhone.trim());
+        setParentLink(res.consent_link);
+      }
+    } finally {
+      setParentBusy(false);
+    }
   };
 
+  const isActive = bioState.status === 'active' || bioState.has_biometry;
+  const isPending = bioState.status === 'pending_ebs';
+  const totalDelay = Math.max(1, bioState.verification_delay_seconds || 12);
+  const ebsProgressPct = isPending
+    ? Math.min(100, Math.max(8, Math.round(((totalDelay - bioState.seconds_left) / totalDelay) * 100)))
+    : isActive
+      ? 100
+      : 0;
+
+  const step1Done = steps.step_gosuslugi_biometry || isActive;
+  const step2Done = steps.step_sbol_linked || isActive;
+  const step3Done = steps.step_first_payment;
+  const doneCount = Number(step1Done) + Number(step2Done) + Number(step3Done);
+  const progressPct = Math.round((doneCount / 3) * 100);
+
   return (
-    <div className="space-y-4">
-      <section className="dopamine-card p-5 space-y-3">
+    <div className="min-h-[calc(100dvh-24px)] flex flex-col justify-between gap-4 pt-3 pb-4">
+      <div className="space-y-4">
+        {/* Header */}
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#38BDF8]/15 border border-[#38BDF8]/30 text-[11px] font-bold text-[#38BDF8]">
-            <Sparkles className="w-3.5 h-3.5" />
-            Понятный старт
-          </span>
-          <span className="text-xs font-bold text-[#2CE651]">
-            {completedCount} из 3 шагов
-          </span>
-        </div>
-
-        <h1 className="text-xl font-extrabold text-white leading-snug">
-          Как подключить оплату улыбкой
-        </h1>
-        <p className="text-xs text-slate-300 leading-relaxed">
-          Настройка занимает 2 минуты и работает в одно касание на кассах без карты и телефона.
-        </p>
-
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#070B12] border border-white/10">
-          <button
-            type="button"
-            onClick={() => setFormat('text')}
-            className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-              format === 'text'
-                ? 'bg-[#2CE651] text-[#070B12]'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Пошаговый текст
-          </button>
-          <button
-            type="button"
-            onClick={() => setFormat('video')}
-            className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-              format === 'video'
-                ? 'bg-[#38BDF8] text-[#070B12]'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Video className="w-3.5 h-3.5" />
-            Видео-инструкция
-          </button>
-        </div>
-      </section>
-
-      <AnimatePresence mode="wait">
-        {format === 'video' && (
-          <motion.section
-            key="guide-video-block"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            className="dopamine-card p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">Подключение за 2 минуты</h2>
-              <span className="text-[11px] text-[#38BDF8] font-semibold">01:15</span>
-            </div>
-
-            {!videoMissing ? (
-              <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#070B12]">
-                <video
-                  controls
-                  preload="metadata"
-                  poster="/videos/guide-poster.svg"
-                  src="/videos/guide.mp4"
-                  onError={() => setVideoMissing(true)}
-                  className="w-full aspect-video object-cover"
-                />
-              </div>
-            ) : (
-              <div className="relative rounded-2xl overflow-hidden border border-[#38BDF8]/30 bg-[#070B12]">
-                <img
-                  src="/videos/guide-poster.svg"
-                  alt="Превью видео-инструкции"
-                  className="w-full aspect-video object-cover"
-                />
-                {!videoPreviewActive ? (
-                  <button
-                    type="button"
-                    onClick={() => setVideoPreviewActive(true)}
-                    className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-2 hover:bg-black/25 transition"
-                  >
-                    <span className="w-12 h-12 rounded-full bg-[#2CE651] text-[#070B12] flex items-center justify-center shadow-sber-glow">
-                      <Play className="w-5 h-5 ml-0.5" />
-                    </span>
-                    <span className="text-xs font-bold text-white px-3 py-1 rounded-full bg-black/60">
-                      Смотреть краткий разбор
-                    </span>
-                  </button>
-                ) : (
-                  <div className="absolute inset-0 bg-[#070B12]/95 p-4 flex flex-col justify-between text-xs">
-                    <div className="space-y-1.5">
-                      <p className="font-bold text-[#2CE651]">Краткий сценарий видео-гайда:</p>
-                      <p className="text-slate-200">1. Откройте «Госуслуги Биометрия» → селфи за 2 минуты.</p>
-                      <p className="text-slate-200">2. В СберБанк Онлайн выберите карту списания.</p>
-                      <p className="text-slate-200">3. На кассе посмотрите в камеру — оплата за 2 секунды!</p>
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      Чтобы включить реальное видео, положите файл в <code>public/videos/guide.mp4</code>.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      <section className="space-y-3">
-        <div
-          className={`dopamine-card p-4 space-y-3 transition ${
-            steps.step_gosuslugi_biometry ? 'border-[#2CE651]/40' : ''
-          }`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <span
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
-                  steps.step_gosuslugi_biometry
-                    ? 'bg-[#2CE651] text-[#070B12]'
-                    : 'bg-white/10 text-slate-200'
-                }`}
-              >
-                {steps.step_gosuslugi_biometry ? <Check className="w-4 h-4" /> : '1'}
-              </span>
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  Регистрация биометрии на Госуслугах (ЕБС)
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">Займёт 2 минуты</p>
-              </div>
-            </div>
-          </div>
-
-          <ol className="space-y-1.5 text-xs text-slate-300 pl-2">
-            <li>
-              1) Скачайте приложение <strong className="text-white">«Госуслуги Биометрия»</strong>{' '}
-              (нужна подтверждённая учётная запись).
-            </li>
-            <li>
-              2) Сделайте фото лица и запишите голос — займёт 2 минуты (либо сдайте за 5 минут в
-              любом отделении Сбера с паспортом).
-            </li>
-          </ol>
-
-          {deeplinkHint && (
-            <div className="rounded-2xl bg-[#38BDF8]/15 border border-[#38BDF8]/30 px-3 py-2 text-xs text-[#BAE6FD]">
-              {deeplinkHint}
-            </div>
-          )}
-
-          <div className="flex flex-col gap-2 pt-1">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleGosuslugiAction}
-              className="w-full py-2.5 px-3 rounded-2xl bg-[#38BDF8]/15 border border-[#38BDF8]/35 text-xs font-bold text-[#38BDF8] flex items-center justify-center gap-1.5 hover:bg-[#38BDF8]/20 transition"
+              onClick={() => navigate(-1)}
+              className="px-3 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[12px] font-semibold text-[#0F172A]"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Открыть Госуслуги Биометрия
+              ‹
             </button>
-
-            <label className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[#070B12] border border-white/10 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={steps.step_gosuslugi_biometry}
-                disabled={savingKey === 'step_gosuslugi_biometry'}
-                onChange={() => void toggleStep('step_gosuslugi_biometry')}
-                className="w-4 h-4 accent-[#2CE651] rounded"
-              />
-              <span className="text-xs font-semibold text-white">
-                Я уже сдал биометрию
-              </span>
-            </label>
+            <h1 className="text-[20px] font-bold text-[#0F172A] tracking-tight">
+              Гайд подключения
+            </h1>
           </div>
+          <span className="px-3 py-1 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-semibold shrink-0">
+            {doneCount} из 3 готово
+          </span>
         </div>
 
-        <div
-          className={`dopamine-card p-4 space-y-3 transition ${
-            steps.step_sbol_linked ? 'border-[#2CE651]/40' : ''
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            <span
-              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
-                steps.step_sbol_linked
-                  ? 'bg-[#2CE651] text-[#070B12]'
-                  : 'bg-white/10 text-slate-200'
-              }`}
-            >
-              {steps.step_sbol_linked ? <Check className="w-4 h-4" /> : '2'}
-            </span>
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Включение «Оплаты улыбкой» в СберБанк Онлайн
-              </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">Займёт 30 секунд</p>
-            </div>
+        {/* Top Progress Bar */}
+        <div className="h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-brand transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        {/* Video Card (placeholder) */}
+        <div className="rounded-[20px] bg-[#132032] p-4 text-white flex items-center gap-3.5 shadow-card-soft">
+          <div className="w-12 h-12 rounded-full bg-[#E6F9EE] flex items-center justify-center shrink-0">
+            <Play className="w-5 h-5 text-[#08A652] fill-[#08A652] ml-0.5" />
           </div>
-
-          <ol className="space-y-1.5 text-xs text-slate-300 pl-2">
-            <li>
-              1) Откройте СберБанк Онлайн → Профиль →{' '}
-              <strong className="text-white">«Распознавание по лицу и голосу»</strong>.
-            </li>
-            <li>2) Нажмите «Подключить оплату улыбкой».</li>
-            <li>
-              3) Выберите основную карту списания и задайте код безопасности (на случай крупных
-              покупок).
-            </li>
-          </ol>
-
-          <div className="rounded-2xl bg-[#21A038]/15 border border-[#2CE651]/30 p-3 flex items-start gap-2.5">
-            <Info className="w-4 h-4 text-[#2CE651] shrink-0 mt-0.5" />
-            <p className="text-xs text-slate-200 leading-relaxed">
-              <strong className="text-[#2CE651]">Улыбаться на кассе не обязательно!</strong>{' '}
-              Терминалу достаточно просто увидеть ваше лицо в кадре — оплата проходит за 2 секунды.
+          <div className="min-w-0">
+            <p className="text-[15px] font-bold">{guide.video.title}</p>
+            <p className="text-[12px] text-white/75 mt-0.5 leading-4">
+              {guide.video.thumbnail_label}
             </p>
           </div>
-
-          <label className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[#070B12] border border-white/10 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={steps.step_sbol_linked}
-              disabled={savingKey === 'step_sbol_linked'}
-              onChange={() => void toggleStep('step_sbol_linked')}
-              className="w-4 h-4 accent-[#2CE651] rounded"
-            />
-            <span className="text-xs font-semibold text-white">
-              Оплата улыбкой подключена
-            </span>
-          </label>
         </div>
 
-        <div
-          className={`dopamine-card p-4 space-y-3 transition ${
-            steps.step_first_payment ? 'border-[#2CE651]/40' : ''
-          }`}
-        >
-          <div className="flex items-start justify-between gap-2">
+        {/* 3 Checklist Steps with Live ЕБС Registration & Countdown */}
+        <section className="space-y-2.5">
+          <h2 className="text-[15px] font-bold text-[#0F172A]">3 шага к выгодной привычке</h2>
+
+          {/* Step 1: ЕБС Biometry */}
+          <div
+            className={`rounded-[20px] p-4 space-y-3 ${
+              step1Done
+                ? 'sber-card'
+                : isPending
+                  ? 'bg-[#FFFBEB] border-2 border-[#FFB800]'
+                  : 'bg-[#F0FDF5] border-2 border-[#08A652]'
+            }`}
+          >
             <div className="flex items-start gap-3">
               <span
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
-                  steps.step_first_payment
-                    ? 'bg-[#2CE651] text-[#070B12]'
-                    : 'bg-white/10 text-slate-200'
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                  step1Done
+                    ? 'bg-[#E6F9EE] text-[#08A652]'
+                    : isPending
+                      ? 'bg-[#FEF3C7] text-[#B45309]'
+                      : 'bg-[#DCFCE7] text-[#067A3C]'
                 }`}
               >
-                {steps.step_first_payment ? <Check className="w-4 h-4" /> : '3'}
+                {step1Done ? (
+                  <Check className="w-4 h-4 stroke-[2.5]" />
+                ) : isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <span className="text-[13px] font-bold">1</span>
+                )}
               </span>
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  Первая оплата и получение бонуса
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Отмечается автоматически после первой оплаты
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[14px] font-bold text-[#0F172A]">
+                    {guide.steps[0]?.title ?? 'Сдать биометрию в ЕБС'}
+                  </p>
+                  {step1Done && (
+                    <span className="text-[11px] font-bold text-[#067A3C] shrink-0">Готово</span>
+                  )}
+                </div>
+                <p className="text-[12px] text-[#64748B] mt-0.5 leading-4">
+                  {guide.steps[0]?.short_description ??
+                    'Регистрация в Единой биометрической системе через «Госуслуги Биометрия»'}
                 </p>
               </div>
             </div>
-            {steps.step_first_payment && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2CE651]">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Готово
-              </span>
+
+            {isPending && (
+              <div className="rounded-[14px] bg-white border border-[#FDE68A] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="font-bold text-[#B45309] inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    ЕБС проверяет биометрию…
+                  </span>
+                  <span className="font-bold text-[#0F172A] tabular-nums">
+                    {bioState.seconds_left > 0 ? `${bioState.seconds_left} с` : 'почти готово'}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[#FEF3C7] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-brand transition-all duration-700"
+                    style={{ width: `${ebsProgressPct}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-[#64748B] leading-4">
+                  Приложение само получит подтверждение из ЕБС и активирует оплату улыбкой —
+                  страницу можно не обновлять.
+                </p>
+              </div>
+            )}
+
+            {isActive && (
+              <div className="rounded-[12px] bg-[#E6F9EE] px-3 py-2 text-[12px] font-semibold text-[#067A3C] flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>Биометрия подтверждена в ЕБС — можно оплачивать улыбкой</span>
+              </div>
+            )}
+
+            {!isActive && !isPending && (
+              <div className="space-y-2">
+                <SberButton
+                  loading={requestingBio}
+                  onClick={() => void handleRequestBiometrics()}
+                >
+                  Запросить регистрацию в ЕБС
+                </SberButton>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeeplinkHint(
+                      'В реальном приложении открывается «Госуслуги Биометрия» (esia://biometrics). Для проверки нажмите «Запросить регистрацию в ЕБС» выше.',
+                    )
+                  }
+                  className="w-full py-1.5 text-[12px] font-semibold text-[#0284C7] inline-flex items-center justify-center gap-1"
+                >
+                  <span>Открыть «Госуслуги Биометрия»</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+                {deeplinkHint && (
+                  <p className="text-[11px] text-[#475569] bg-[#F4F7F9] rounded-xl px-3 py-2 leading-4">
+                    {deeplinkHint}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {bioError && (
+              <p className="text-[12px] font-semibold text-[#DC2626] bg-[#FEF2F2] rounded-xl px-3 py-2">
+                {bioError}
+              </p>
             )}
           </div>
 
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Найдите ближайший терминал на карте, нажмите «Оплатить улыбкой» на экране терминала и
-            посмотрите в камеру — Лучики и доброе округление начислятся мгновенно.
-          </p>
-
-          <Link
-            to="/map"
-            className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#21A038] to-[#2CE651] text-[#070B12] text-xs font-extrabold flex items-center justify-center gap-2 shadow-sber-glow"
-          >
-            <MapPin className="w-4 h-4" />
-            Найти ближайший терминал на карте
-          </Link>
-        </div>
-      </section>
-
-      <section className="dopamine-card p-4 space-y-2.5">
-        <div className="flex items-center gap-2 px-1">
-          <ShieldCheck className="w-4 h-4 text-[#38BDF8]" />
-          <h2 className="text-sm font-bold text-white">А это безопасно?</h2>
-        </div>
-
-        <div className="divide-y divide-white/10">
-          {FAQ_ITEMS.map((item, idx) => {
-            const isOpen = openFaq === idx;
-            return (
-              <div key={item.q} className="py-2 first:pt-1 last:pb-0">
-                <button
-                  type="button"
-                  onClick={() => setOpenFaq(isOpen ? null : idx)}
-                  className="w-full flex items-center justify-between gap-2 py-1 text-left"
-                >
-                  <span className="text-xs font-semibold text-slate-100">{item.q}</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                      isOpen ? 'rotate-180 text-[#38BDF8]' : ''
+          {/* Step 2: SberBank Online auto-link */}
+          {guide.steps[1] && (
+            <div className="w-full sber-card p-3.5 flex items-center gap-3">
+              <span
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                  step2Done ? 'bg-[#E6F9EE] text-[#08A652]' : 'bg-[#F1F5F9] text-[#64748B]'
+                }`}
+              >
+                {step2Done ? (
+                  <Check className="w-4 h-4 stroke-[2.5]" />
+                ) : (
+                  <span className="text-[13px] font-bold">2</span>
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[14px] font-bold text-[#0F172A]">{guide.steps[1].title}</p>
+                  <span
+                    className={`text-[11px] font-semibold shrink-0 ${
+                      step2Done ? 'text-[#067A3C]' : 'text-[#64748B]'
                     }`}
-                  />
-                </button>
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.p
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden text-xs text-slate-400 leading-relaxed pt-1"
-                    >
-                      {item.a}
-                    </motion.p>
-                  )}
-                </AnimatePresence>
+                  >
+                    {step2Done ? 'Готово' : isPending ? 'Авто после ЕБС' : 'Ждёт шаг 1'}
+                  </span>
+                </div>
+                <p className="text-[12px] text-[#64748B] mt-0.5 leading-4">
+                  {guide.steps[1].short_description}
+                </p>
               </div>
-            );
-          })}
+            </div>
+          )}
+
+          {/* Reassurance mint pill */}
+          <div className="rounded-[16px] bg-gradient-mint-ice px-4 py-2.5 text-[12px] font-semibold text-[#0A2E1A] leading-4">
+            Улыбаться не обязательно — достаточно посмотреть в камеру · 2 мин
+          </div>
+
+          {/* Step 3: First Payment */}
+          {guide.steps[2] && (
+            <div
+              className={`w-full rounded-[20px] p-3.5 flex items-center gap-3 ${
+                step3Done
+                  ? 'sber-card'
+                  : step1Done
+                    ? 'bg-[#F0FDF5] border-2 border-[#08A652]'
+                    : 'sber-card opacity-85'
+              }`}
+            >
+              <span
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-[14px] shrink-0 ${
+                  step3Done
+                    ? 'bg-[#E6F9EE] text-[#08A652]'
+                    : step1Done
+                      ? 'bg-[#DCFCE7] text-[#067A3C]'
+                      : 'bg-[#F1F5F9] text-[#64748B]'
+                }`}
+              >
+                {step3Done ? <Check className="w-4 h-4 stroke-[2.5]" /> : '3'}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[14px] font-bold text-[#0F172A]">{guide.steps[2].title}</p>
+                  {step3Done && (
+                    <span className="text-[11px] font-bold text-[#067A3C] shrink-0">Готово</span>
+                  )}
+                </div>
+                <p className="text-[12px] text-[#475569] mt-0.5 leading-4">
+                  {guide.steps[2].short_description}
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Clean 3-line FAQ without 3D Liveness */}
+        <div className="rounded-[20px] bg-[#E8F4FD] p-4 space-y-2">
+          <div className="flex items-center gap-2 text-[#0369A1]">
+            <ShieldCheck className="w-4 h-4 text-[#08A652] shrink-0" />
+            <h3 className="text-[14px] font-bold">FAQ: почему это безопасно?</h3>
+          </div>
+          <ul className="space-y-1 text-[12px] text-[#0F172A] leading-4">
+            <li>• Камера распознаёт живого человека — фото или экран не пройдут</li>
+            <li>• Биометрия хранится в ЕБС, а не в магазине</li>
+            <li>• В любой момент можно поставить паузу в Настройках</li>
+          </ul>
         </div>
-      </section>
+      </div>
+
+      {/* Bottom CTA */}
+      <div className="space-y-2.5 pt-2">
+        <SberButton onClick={() => navigate('/map')}>Найти точку с бонусом на карте</SberButton>
+        <button
+          type="button"
+          onClick={() => setParentModalOpen(true)}
+          className="w-full py-1.5 text-center text-[12px] font-semibold text-[#067A3C]"
+        >
+          Подключаете подростку? Отправить запрос родителю ›
+        </button>
+      </div>
+
+      {/* Parent Consent Request Modal */}
+      <AnimatePresence>
+        {parentModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setParentModalOpen(false)}
+            className="fixed inset-0 z-50 bg-[#0B131E]/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ y: 50, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 50, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] rounded-[28px] bg-white p-5 space-y-4 shadow-floating relative"
+            >
+              <button
+                type="button"
+                onClick={() => setParentModalOpen(false)}
+                aria-label="Закрыть"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#F4F7F9] flex items-center justify-center text-[#64748B]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="text-[18px] font-bold text-[#0F172A]">Запрос родителю</h3>
+              <p className="text-[13px] text-[#64748B] leading-5">
+                Отправим ссылку на подтверждение подключения «Оплаты улыбкой» в СберБанк Онлайн
+                родителя.
+              </p>
+
+              {!parentLink ? (
+                <div className="space-y-3">
+                  <PhoneInput
+                    value={parentPhone}
+                    onChange={setParentPhone}
+                    placeholder="(914) 000-00-00"
+                  />
+                  <SberButton
+                    loading={parentBusy}
+                    disabled={!isCompleteRuPhone(parentPhone)}
+                    onClick={() => void handleParentSubmit()}
+                  >
+                    Сформировать запрос
+                  </SberButton>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-[#E6F9EE] p-3 text-[12px] text-[#067A3C] break-all">
+                    Запрос создан: <span className="font-semibold">{parentLink}</span>
+                  </div>
+                  <SberButton
+                    variant="secondary"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(parentLink).catch(() => undefined);
+                      setLinkCopied(true);
+                      setTimeout(() => setLinkCopied(false), 1800);
+                    }}
+                  >
+                    {linkCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {linkCopied ? 'Ссылка скопирована' : 'Скопировать ссылку родителю'}
+                  </SberButton>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

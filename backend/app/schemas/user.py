@@ -1,3 +1,4 @@
+from app.schemas.money import Rub
 from datetime import datetime
 from typing import Literal
 from pydantic import BaseModel, Field
@@ -59,10 +60,10 @@ class UserSummaryOut(BaseModel):
     total_transactions_count: int
     smile_share_pct: float
     charity_rounding_enabled: bool
-    charity_monthly_spent: float
-    charity_monthly_limit: float
-    charity_monthly_remaining: float
-    total_charity_contributed: float
+    charity_monthly_spent: Rub
+    charity_monthly_limit: Rub
+    charity_monthly_remaining: Rub
+    total_charity_contributed: Rub
     selected_fund: FundMiniOut | None = None
     pinless_limit_rub: int
     a11y_large_font: bool
@@ -105,3 +106,92 @@ class AchievementOut(BaseModel):
     luchiki_reward: int
     unlocked: bool
     unlocked_at: datetime | None = None
+
+
+class FamilyPiggyMemberOut(BaseModel):
+    user_id: int | None = None
+    name: str
+    luchiki: int
+    is_you: bool = False
+
+
+class FamilyPiggyOut(BaseModel):
+    goal_title: str
+    goal_luchiki: int
+    total_luchiki: int
+    progress_pct: int
+    remaining_luchiki: int
+    invite_code: str
+    members: list[FamilyPiggyMemberOut]
+
+
+class FamilyPiggyGoalPatchRequest(BaseModel):
+    goal_title: str = Field(min_length=2, max_length=80)
+    goal_luchiki: int = Field(ge=50, le=10000)
+
+
+class SmilePathMilestoneOut(BaseModel):
+    step: int
+    title: str
+    reward_luchiki: int
+    reached: bool
+    claimed: bool
+
+
+class SmilePathFriendOut(BaseModel):
+    name: str
+    step: int
+
+
+class SmilePathOut(BaseModel):
+    current_step: int
+    total_steps: int
+    next_milestone_step: int
+    next_milestone_title: str
+    steps_to_next: int
+    claimed_steps: list[int]
+    milestones: list[SmilePathMilestoneOut]
+    friends: list[SmilePathFriendOut]
+
+
+class SmilePathClaimRequest(BaseModel):
+    step: int = Field(ge=1, le=30)
+
+
+class SmilePathClaimResponse(BaseModel):
+    step: int
+    reward_luchiki: int
+    luchiki_balance: int
+    claimed_steps: list[int]
+
+
+class FamilyPiggyJoinRequest(BaseModel):
+    invite_code: str = Field(min_length=4, max_length=32)
+
+
+class UserPreferencesOut(BaseModel):
+    streak_reminder_sunday: bool = True
+    selected_card_mask: str = "СберКарта МИР •• 4812"
+    available_cards: list[str] = Field(
+        default_factory=lambda: [
+            "СберКарта МИР •• 4812",
+            "СберКарта Travel •• 9034",
+            "Молодёжная МИР •• 1176",
+        ]
+    )
+
+
+class UserPreferencesPatchRequest(BaseModel):
+    streak_reminder_sunday: bool | None = None
+    selected_card_mask: str | None = Field(default=None, min_length=4, max_length=64)
+
+
+class ParentConsentRequest(BaseModel):
+    parent_phone: str = Field(min_length=6, max_length=32)
+
+
+class ParentConsentResponse(BaseModel):
+    request_id: str
+    parent_phone: str
+    status: str
+    consent_link: str

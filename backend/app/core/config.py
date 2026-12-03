@@ -5,13 +5,32 @@ class Settings(BaseSettings):
 
     PROJECT_NAME: str = "SberSmile API"
     VERSION: str = "0.3.0"
-    ENVIRONMENT: str = "development"
+    ENVIRONMENT: str = "production"
     API_V1_PREFIX: str = "/api/v1"
-    SEED_DEMO_DATA: bool = True
     REDIS_URL: str = ""
-    DATABASE_URL: str = (
-        "postgresql+asyncpg://sbersmile:sbersmile_secret@postgres:5432/sbersmile"
-    )
+    KAFKA_BOOTSTRAP_SERVERS: str = ""
+    CLICKHOUSE_HOST: str = ""
+    CLICKHOUSE_USER: str = "sbersmile"
+    CLICKHOUSE_PASSWORD: str = ""
+    ANALYTICS_TOPIC: str = "analytics.events.v1"
+    PAYMENTS_TOPIC: str = "payments.processed.v1"
+    ANALYTICS_EVENTS_ENABLED: bool = True
+    AGGREGATION_MODE: str = "worker"
+    SEED_DEMO_DATA: bool = True
+    JWT_SECRET: str = ""
+    KEYCLOAK_URL: str = ""
+    KEYCLOAK_REALM: str = "sbersmile"
+    KEYCLOAK_ISSUER: str = ""
+    KEYCLOAK_ADMIN_USERNAME: str = "admin"
+    KEYCLOAK_ADMIN_PASSWORD: str = ""
+    OPERATOR_USERNAME: str = "operator"
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:hello@sbersmile.demo"
+    EBS_VERIFICATION_SECONDS: int = 12
+    ACCESS_TOKEN_TTL_MINUTES: int = 15
+    WS_TICKET_TTL_SECONDS: int = 30
+    DATABASE_URL: str = "postgresql+asyncpg://sbersmile@postgres:5432/sbersmile"
     CORS_ORIGINS: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"

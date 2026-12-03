@@ -1,13 +1,32 @@
-FROM node:20-alpine
+FROM node:20-alpine AS build
 
 WORKDIR /app
 
+ARG VITE_KEYCLOAK_URL=""
+ARG VITE_KEYCLOAK_REALM=sbersmile
+ARG VITE_KEYCLOAK_CLIENT_ID=pwa
+ARG VITE_API_BASE_URL=""
+ARG VITE_DEMO_PASSWORD=""
+ARG VITE_DEMO_PHONE="+79140000001"
+
+ENV VITE_KEYCLOAK_URL=$VITE_KEYCLOAK_URL \
+    VITE_KEYCLOAK_REALM=$VITE_KEYCLOAK_REALM \
+    VITE_KEYCLOAK_CLIENT_ID=$VITE_KEYCLOAK_CLIENT_ID \
+    VITE_API_BASE_URL=$VITE_API_BASE_URL \
+    VITE_DEMO_PASSWORD=$VITE_DEMO_PASSWORD \
+    VITE_DEMO_PHONE=$VITE_DEMO_PHONE
+
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm ci
 
 COPY . .
+RUN npm run build
 
-EXPOSE 5173
+FROM nginx:alpine
 
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
+COPY --from=build /app/dist /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

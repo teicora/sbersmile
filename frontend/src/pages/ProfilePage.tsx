@@ -1,358 +1,572 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  ArrowLeft,
-  Award,
-  CheckCircle2,
+  ChevronRight,
   Coffee,
-  CreditCard,
+  Compass,
   Flame,
   Heart,
-  History,
-  Lock,
-  ShieldCheck,
+  SlidersHorizontal,
   Smile,
   Snowflake,
-  Sparkles,
   Trophy,
-  Type,
-  Zap,
+  X,
 } from 'lucide-react';
+import { SberButton } from '../components/ui/SberButton';
 import { useApp } from '../context/AppContext';
+import { DEMO_PROFILE } from '../data/demoFallback';
 import { api } from '../services/api';
-import type { ProfileResponse } from '../types/api';
+import type { AchievementItem, ProfileResponse } from '../types/api';
+import { formatRub } from '../utils/money';
 
-function BadgeIcon({ iconName, unlocked }: { iconName: string; unlocked: boolean }) {
-  const cls = `w-5 h-5 ${unlocked ? 'text-[#2CE651]' : 'text-slate-500'}`;
-  switch (iconName) {
-    case 'Smile':
-      return <Smile className={cls} />;
-    case 'Snowflake':
-      return <Snowflake className={cls} />;
-    case 'Flame':
-      return <Flame className={cls} />;
-    case 'Heart':
-      return <Heart className={cls} />;
-    case 'Coffee':
-      return <Coffee className={cls} />;
-    case 'Trophy':
-      return <Trophy className={cls} />;
-    default:
-      return <Award className={cls} />;
+const FAMILY_GOAL_PRESETS = [
+  { title: 'Колонка SberBoom', luchiki: 500 },
+  { title: 'Помощь приюту', luchiki: 300 },
+  { title: 'Смартфон флагман', luchiki: 1500 },
+] as const;
+
+function BadgeIcon({ item }: { item: AchievementItem }) {
+  const key = `${item.icon_name} ${item.code} ${item.title}`.toLowerCase();
+  if (key.includes('smile') || key.includes('улыб')) {
+    return <Smile className="w-5 h-5 text-[#08A652]" />;
   }
+  if (key.includes('flame') || key.includes('серия')) {
+    return <Flame className="w-5 h-5 text-[#EA580C]" />;
+  }
+  if (key.includes('coffee') || key.includes('кофе')) {
+    return <Coffee className="w-5 h-5 text-[#0F172A]" />;
+  }
+  if (key.includes('heart') || key.includes('сердц')) {
+    return <Heart className="w-5 h-5 text-[#0F172A]" />;
+  }
+  if (key.includes('compass') || key.includes('исслед')) {
+    return <Compass className="w-5 h-5 text-[#0284C7]" />;
+  }
+  if (key.includes('snow') || key.includes('недел')) {
+    return <Snowflake className="w-5 h-5 text-[#0284C7]" />;
+  }
+  return <Trophy className="w-5 h-5 text-[#FFB800]" />;
 }
 
 export function ProfilePage() {
+  const { userId, dashboard, offlineDemo, dataVersion } = useApp();
   const navigate = useNavigate();
-  const { userId, largeFont, toggleLargeFont, refreshDashboard } = useApp();
+
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [pinlessLimit, setPinlessLimit] = useState<number>(1000);
-  const [savedPinNotice, setSavedPinNotice] = useState(false);
-  const saveTimerRef = useRef<number | undefined>(undefined);
+  const [showAllTx, setShowAllTx] = useState(false);
+  const [piggy, setPiggy] = useState<{
+    goal_title: string;
+    goal_luchiki: number;
+    total_luchiki: number;
+    progress_pct: number;
+    remaining_luchiki: number;
+    invite_code: string;
+    members: Array<{ user_id: number | null; name: string; luchiki: number; is_you: boolean }>;
+  } | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [piggyModalOpen, setPiggyModalOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [piggyMsg, setPiggyMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [piggyBusy, setPiggyBusy] = useState(false);
 
-  const loadProfile = useCallback(async () => {
-    try {
-      const res = await api.getProfile(userId);
-      setProfile(res);
-      setPinlessLimit(res.user.pinless_limit_rub);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (offlineDemo) {
+      setProfile(DEMO_PROFILE);
+      return;
     }
-  }, [userId]);
+    api
+      .getProfile(userId)
+      .then((res) => {
+        if (!cancelled) setProfile(res);
+      })
+      .catch(() => {
+        if (!cancelled) setProfile(DEMO_PROFILE);
+      });
+    api
+      .getFamilyPiggy(userId)
+      .then((res) => {
+        if (!cancelled) setPiggy(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, offlineDemo, dataVersion]);
 
-  useEffect(() => {
-    void loadProfile();
-  }, [loadProfile]);
+  const user = profile?.user ?? dashboard?.user ?? DEMO_PROFILE.user;
+  const achievements = profile?.achievements ?? DEMO_PROFILE.achievements;
+  const unlockedCount = achievements.filter((a) => a.unlocked).length;
 
-  useEffect(() => {
-    return () => window.clearTimeout(saveTimerRef.current);
-  }, []);
+  const familyMembers = piggy?.members ?? [
+    { user_id: user.id, name: 'Вы', luchiki: user.luchiki_balance, is_you: true },
+    ...(offlineDemo ? [{ user_id: null, name: 'Никита', luchiki: 170, is_you: false }] : []),
+  ];
+  const familyGoalTitle = piggy?.goal_title ?? 'Колонка SberBoom';
+  const familyTotal =
+    piggy?.total_luchiki ?? familyMembers.reduce((acc, m) => acc + m.luchiki, 0);
+  const familyGoal = piggy?.goal_luchiki ?? 500;
+  const familyPct = piggy?.progress_pct ?? Math.min(100, Math.round((familyTotal / familyGoal) * 100));
+  const familyRemaining = piggy?.remaining_luchiki ?? Math.max(0, familyGoal - familyTotal);
+  const inviteCode = piggy?.invite_code ?? `SMILE-FAM-${String(user.id).padStart(3, '0')}`;
 
-  const handlePinlessChange = (val: number) => {
-    setPinlessLimit(val);
-    window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(async () => {
-      await api.updateUserSettings(userId, { pinless_limit_rub: val });
-      setSavedPinNotice(true);
-      window.setTimeout(() => setSavedPinNotice(false), 1800);
-    }, 300);
+  const completedSteps =
+    Number(user.connection_steps.step_gosuslugi_biometry) +
+    Number(user.connection_steps.step_sbol_linked) +
+    Number(user.connection_steps.step_first_payment);
+
+  const handleSelectGoal = async (title: string, luchiki: number) => {
+    setPiggyBusy(true);
+    setPiggyMsg(null);
+    try {
+      if (offlineDemo) {
+        setPiggy({
+          goal_title: title,
+          goal_luchiki: luchiki,
+          total_luchiki: familyTotal,
+          progress_pct: Math.min(100, Math.round((familyTotal / luchiki) * 100)),
+          remaining_luchiki: Math.max(0, luchiki - familyTotal),
+          invite_code: inviteCode,
+          members: familyMembers,
+        });
+      } else {
+        const updated = await api.updateFamilyPiggyGoal(userId, {
+          goal_title: title,
+          goal_luchiki: luchiki,
+        });
+        setPiggy(updated);
+      }
+      setPiggyMsg({ text: `Цель обновлена: ${title}` });
+    } catch (err) {
+      setPiggyMsg({
+        text: err instanceof Error ? err.message : 'Не удалось обновить цель',
+        isError: true,
+      });
+    } finally {
+      setPiggyBusy(false);
+    }
   };
 
-  const handleToggleBioPause = async () => {
-    if (!profile) return;
-    const nextStatus =
-      profile.user.biometrics_status === 'paused' ? 'active' : 'paused';
-    const updated = await api.updateUserSettings(userId, {
-      biometrics_status: nextStatus,
-    });
-    setProfile({ ...profile, user: updated });
-    await refreshDashboard();
+  const handleJoinCode = async () => {
+    if (!joinCode.trim() || piggyBusy) return;
+    setPiggyBusy(true);
+    setPiggyMsg(null);
+    try {
+      if (offlineDemo) {
+        setPiggyMsg({ text: 'В демо-режиме присоединение доступно с живым сервером', isError: true });
+      } else {
+        const updated = await api.joinFamilyPiggy(userId, joinCode.trim());
+        setPiggy(updated);
+        setJoinCode('');
+        setPiggyMsg({ text: 'Вы присоединились к семейной копилке!' });
+      }
+    } catch (err) {
+      setPiggyMsg({
+        text: err instanceof Error ? err.message : 'Код не найден',
+        isError: true,
+      });
+    } finally {
+      setPiggyBusy(false);
+    }
   };
 
-  if (loading && !profile) {
-    return (
-      <div className="space-y-4 animate-pulse pt-1">
-        <div className="h-24 rounded-3xl bg-[#101824] border border-white/5" />
-        <div className="h-48 rounded-3xl bg-[#101824] border border-white/5" />
-        <div className="h-44 rounded-3xl bg-[#101824] border border-white/5" />
-      </div>
-    );
-  }
+  const handleLeaveFamily = async () => {
+    if (piggyBusy || offlineDemo) return;
+    setPiggyBusy(true);
+    setPiggyMsg(null);
+    try {
+      const updated = await api.leaveFamilyPiggy(userId);
+      setPiggy(updated);
+      setPiggyMsg({ text: 'Вы вернулись в личную копилку' });
+    } catch (err) {
+      setPiggyMsg({
+        text: err instanceof Error ? err.message : 'Не удалось выйти из семьи',
+        isError: true,
+      });
+    } finally {
+      setPiggyBusy(false);
+    }
+  };
 
-  if (!profile) return null;
-
-  const { user, achievements, transactions } = profile;
-  const isPaused = user.biometrics_status === 'paused';
+  const handleInvite = () => {
+    navigator.clipboard?.writeText(inviteCode).catch(() => undefined);
+    setInviteCopied(true);
+    setTimeout(() => setInviteCopied(false), 2000);
+  };
 
   return (
-    <div className="space-y-4">
-      <section className="dopamine-card p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-200 transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Назад
-          </button>
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#38BDF8]/15 text-[#38BDF8]">
-            Уровень {user.level} · {user.level_title}
-          </span>
+    <div className="space-y-4 pt-3">
+      {/* Detail Nav Header */}
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          className="px-3.5 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[13px] font-semibold text-[#0F172A] active:scale-[0.97] transition"
+        >
+          ‹ Назад
+        </button>
+        <h1 className="text-[17px] font-bold text-[#0F172A]">Профиль</h1>
+        <span className="text-[13px] font-bold text-[#067A3C] min-w-[54px] text-right">
+          Ур. {user.level}
+        </span>
+      </div>
+
+      {/* User Card */}
+      <div className="sber-card p-4 flex items-center gap-3.5">
+        <div className="w-12 h-12 rounded-full bg-gradient-brand text-white font-bold text-[19px] flex items-center justify-center shrink-0">
+          {user.avatar_initials}
         </div>
-
-        <div className="flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#2CE651] to-[#38BDF8] p-[2px] shrink-0">
-            <div className="w-full h-full rounded-full bg-[#101824] flex items-center justify-center text-lg font-black text-white">
-              {user.avatar_initials}
-            </div>
-          </div>
-          <div>
-            <h1 className="text-lg font-extrabold text-white">{user.full_name}</h1>
-            <p className="text-xs text-slate-400">
-              г. {user.city_name} · {user.total_smiles_count} оплат улыбкой
-            </p>
-          </div>
+        <div className="min-w-0">
+          <p className="text-[16px] font-bold text-[#0F172A] truncate">
+            {user.full_name} • {user.city_name}
+          </p>
+          <p className="text-[12px] font-medium text-[#067A3C] mt-0.5 truncate">
+            Уровень {user.level} ({user.xp_in_level} / {user.xp_for_next_level} XP) •{' '}
+            {user.total_smiles_count} улыбок
+          </p>
+          <p className="text-[11px] text-[#64748B] mt-0.5 truncate">
+            Макс. стрик: {user.max_streak} нед. · Доля улыбок: {user.smile_share_pct.toFixed(1)}%
+          </p>
         </div>
-      </section>
+      </div>
 
-      <section className="dopamine-card p-4 space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <Award className="w-4 h-4 text-[#2CE651]" />
-            <h2 className="text-sm font-bold text-white">Достижения</h2>
-          </div>
-          <span className="text-xs font-semibold text-[#2CE651]">
-            {achievements.filter((a) => a.unlocked).length} / {achievements.length}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          {achievements.map((ach) => (
-            <div
-              key={ach.id}
-              className={`rounded-2xl p-3 border transition space-y-2 ${
-                ach.unlocked
-                  ? 'bg-[#21A038]/15 border-[#2CE651]/45 shadow-sber-glow'
-                  : 'bg-[#070B12] border-white/10 opacity-70'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                    ach.unlocked ? 'bg-[#2CE651]/15' : 'bg-white/5'
-                  }`}
-                >
-                  <BadgeIcon iconName={ach.icon_name} unlocked={ach.unlocked} />
-                </div>
-                {ach.unlocked ? (
-                  <CheckCircle2 className="w-4 h-4 text-[#2CE651]" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5 text-slate-500" />
-                )}
-              </div>
-
-              <div>
-                <h3 className="text-xs font-bold text-white leading-snug">{ach.title}</h3>
-                <p className="text-[10px] text-slate-400 leading-tight mt-0.5 line-clamp-2">
-                  {ach.description}
-                </p>
-              </div>
-
-              {!ach.unlocked && (
-                <div className="text-[10px] font-semibold text-[#38BDF8]">
-                  Прогресс: {ach.progress_value} / {ach.target_value}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="dopamine-card p-5 space-y-4">
+      {/* Expanded Family Piggy Bank Hero Widget */}
+      <div className="rounded-[24px] bg-gradient-mint-ice p-4 text-[#0A2E1A] space-y-3 shadow-card-soft">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#38BDF8]" />
-            <h2 className="text-sm font-bold text-white">Щит безопасности и Доступность</h2>
-          </div>
-          {savedPinNotice && (
-            <span className="text-[11px] font-bold text-[#2CE651]">Сохранено ✓</span>
-          )}
+          <h2 className="text-[16px] font-bold">Семейная копилка</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setPiggyMsg(null);
+              setPiggyModalOpen(true);
+            }}
+            className="px-2.5 py-1 rounded-full bg-white text-[#067A3C] text-[11px] font-semibold shrink-0 active:scale-[0.97] transition"
+          >
+            Цель: {familyGoalTitle} ✎
+          </button>
         </div>
 
-        <div className="rounded-2xl bg-[#070B12] border border-white/10 p-3.5 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium">Лимит оплаты без кода</span>
-            <span className="font-extrabold text-[#38BDF8]">
-              {pinlessLimit.toLocaleString('ru-RU')} ₽
-            </span>
-          </div>
-          <input
-            type="range"
-            min={500}
-            max={5000}
-            step={100}
-            value={pinlessLimit}
-            onChange={(e) => handlePinlessChange(Number(e.target.value))}
-            className="w-full accent-[#2CE651] cursor-pointer"
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-[22px] font-bold tracking-tight">
+            {familyTotal} / {familyGoal} Лучиков
+          </p>
+          <span className="text-[14px] font-bold text-[#067A3C]">{familyPct}%</span>
+        </div>
+
+        <div className="h-2.5 rounded-full bg-white/70 overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[#08A652] transition-all duration-300"
+            style={{ width: `${familyPct}%` }}
           />
-          <div className="flex justify-between text-[10px] text-slate-500">
-            <span>500 ₽</span>
-            <span>2 500 ₽</span>
-            <span>5 000 ₽</span>
-          </div>
         </div>
 
-        <div className="rounded-2xl bg-[#070B12] border border-white/10 p-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Type className="w-4 h-4 text-[#2CE651] shrink-0" />
-            <div>
-              <p className="text-xs font-bold text-white">Крупный шрифт (Доступность)</p>
-              <p className="text-[11px] text-slate-400">Увеличивает текст во всём приложении</p>
-            </div>
-          </div>
+        <p className="text-[12px] text-[#0A2E1A]/80 leading-4">
+          {familyMembers.length <= 1
+            ? `Пока вы копите один — пригласите близких по коду ${inviteCode} или введите код друга`
+            : familyRemaining > 0
+              ? `Улыбки ${familyMembers.length} участников складываются в общий баланс — осталось ${familyRemaining} Лучиков`
+              : `Цель достигнута! Можно забирать «${familyGoalTitle}»`}
+        </p>
+
+        <div className="flex items-center gap-2 flex-wrap pt-0.5">
+          {familyMembers.map((m, i) => (
+            <span
+              key={m.user_id ?? i}
+              className="px-3 py-1.5 rounded-full bg-white/95 text-[12px] font-semibold text-[#0A2E1A]"
+            >
+              {m.name} · {m.luchiki}
+            </span>
+          ))}
           <button
             type="button"
-            role="switch"
-            aria-checked={largeFont}
-            onClick={() => void toggleLargeFont()}
-            className={`relative w-12 h-7 rounded-full transition-colors shrink-0 p-1 ${
-              largeFont ? 'bg-[#2CE651]' : 'bg-white/15'
-            }`}
+            onClick={handleInvite}
+            className="px-3 py-1.5 rounded-full bg-[#0A2E1A] text-white text-[12px] font-semibold active:scale-[0.96] transition"
           >
-            <motion.span
-              layout
-              transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-              className={`block w-5 h-5 rounded-full bg-[#070B12] ${
-                largeFont ? 'ml-auto' : 'ml-0'
-              }`}
-            />
+            {inviteCopied ? `Код ${inviteCode} скопирован ✓` : '+ Пригласить'}
           </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => void handleToggleBioPause()}
-            className={`py-2.5 px-3 rounded-2xl border text-xs font-bold transition ${
-              isPaused
-                ? 'bg-amber-400/15 border-amber-400/40 text-amber-300'
-                : 'bg-[#21A038]/15 border-[#2CE651]/35 text-[#2CE651]'
-            }`}
+            onClick={() => {
+              setPiggyMsg(null);
+              setPiggyModalOpen(true);
+            }}
+            className="px-3 py-1.5 rounded-full bg-white/75 text-[#067A3C] text-[12px] font-semibold active:scale-[0.96] transition"
           >
-            {isPaused ? 'Биометрия на паузе' : 'Биометрия активна'}
+            Ввести код
           </button>
-
-          <Link
-            to="/guide"
-            className="py-2.5 px-3 rounded-2xl bg-[#38BDF8]/15 border border-[#38BDF8]/30 text-xs font-bold text-[#38BDF8] flex items-center justify-center gap-1.5"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            Как подключить
-          </Link>
         </div>
-      </section>
+      </div>
 
-      <section className="dopamine-card p-4 space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-[#38BDF8]" />
-            <h2 className="text-sm font-bold text-white">История покупок</h2>
-          </div>
-          <span className="text-[11px] text-slate-400">Последние {transactions.length}</span>
-        </div>
+      {/* Achievements 2x3 Grid */}
+      <section className="space-y-2.5">
+        <h2 className="text-[15px] font-bold text-[#0F172A]">
+          Достижения ({unlockedCount} из {achievements.length} открыто)
+        </h2>
 
-        <div className="space-y-2">
-          {transactions.map((tx) => {
-            const isSmile = tx.method === 'smile';
+        <div className="grid grid-cols-3 gap-2.5">
+          {achievements.slice(0, 6).map((item) => {
+            const pct = Math.min(100, Math.round((item.progress_value / Math.max(1, item.target_value)) * 100));
             return (
               <div
-                key={tx.id}
-                className="rounded-2xl bg-[#070B12] border border-white/10 p-3 flex items-center justify-between gap-3"
+                key={item.id}
+                className={`rounded-[18px] p-3 text-center flex flex-col items-center justify-between gap-2 min-h-[104px] ${
+                  item.unlocked
+                    ? 'bg-[#EEFBF3] border border-[#10D876]/25'
+                    : 'sber-card'
+                }`}
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-bold text-white truncate">{tx.merchant_name}</p>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        isSmile
-                          ? 'bg-[#2CE651]/15 text-[#2CE651]'
-                          : 'bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      {isSmile ? (
-                        <>
-                          <Smile className="w-2.5 h-2.5" />
-                          Биометрия
-                        </>
-                      ) : (
-                        <>
-                          <CreditCard className="w-2.5 h-2.5" />
-                          Карта
-                        </>
-                      )}
+                <BadgeIcon item={item} />
+                <p className="text-[12px] font-semibold text-[#0F172A] leading-4 line-clamp-2">
+                  {item.title}
+                </p>
+                {item.unlocked ? (
+                  <span className="text-[11px] font-semibold text-[#067A3C]">Открыт</span>
+                ) : (
+                  <div className="w-full space-y-1">
+                    <div className="h-1 rounded-full bg-[#E2E8F0] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#08A652]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="text-[10px] font-medium text-[#64748B] block">
+                      {item.progress_value} / {item.target_value}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    {new Date(tx.created_at).toLocaleDateString('ru-RU', {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </p>
-                </div>
-
-                <div className="text-right shrink-0 space-y-0.5">
-                  <p className="text-xs font-extrabold text-white">
-                    -{tx.amount.toLocaleString('ru-RU')} ₽
-                  </p>
-                  {isSmile ? (
-                    <div className="text-[11px] space-y-0.5">
-                      <p className="font-bold text-[#2CE651] inline-flex items-center gap-0.5">
-                        <Sparkles className="w-3 h-3" />+{tx.luchiki_earned} Лучиков
-                      </p>
-                      {tx.charity_rounding_rub > 0 && (
-                        <p className="text-[10px] text-[#38BDF8]">
-                          +{tx.charity_rounding_rub} ₽ добро
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    tx.missed_luchiki > 0 && (
-                      <p className="text-[10px] text-amber-300">
-                        упущено {tx.missed_luchiki} Лучиков
-                      </p>
-                    )
-                  )}
-                </div>
+                )}
               </div>
             );
           })}
         </div>
       </section>
+
+      {/* Navigation Links: Guide & Settings */}
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          onClick={() => navigate('/guide')}
+          className="w-full sber-card px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:border-[#08A652]/35 active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <Compass className="w-5 h-5 text-[#0284C7] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold text-[#0F172A]">
+                Онбординг и гайд подключения
+              </p>
+              <p className="text-[12px] text-[#64748B] truncate">
+                {completedSteps} из 3 шагов • Биометрия, город и фонд
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-[#94A3B8] shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/settings')}
+          className="w-full sber-card px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:border-[#08A652]/35 active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <SlidersHorizontal className="w-5 h-5 text-[#08A652] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold text-[#0F172A]">Настройки</p>
+              <p className="text-[12px] text-[#64748B] truncate">
+                Лимит без ПИН, пауза оплаты и уведомления
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-[#94A3B8] shrink-0" />
+        </button>
+      </div>
+
+      {/* Full Transaction History */}
+      {(profile?.transactions ?? []).length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[15px] font-bold text-[#0F172A]">История покупок</h2>
+            <span className="text-[12px] text-[#64748B]">
+              {(profile?.transactions ?? []).length} операций
+            </span>
+          </div>
+          <div className="space-y-2">
+            {(profile?.transactions ?? [])
+              .slice(0, showAllTx ? 20 : 5)
+              .map((tx) => {
+                const isSmile = tx.method === 'smile';
+                const isMissed = !isSmile && tx.has_smile_terminal;
+                const rounding = formatRub(tx.charity_rounding_rub);
+                return (
+                  <div
+                    key={tx.id}
+                    className={`rounded-[16px] px-3.5 py-3 flex items-center justify-between gap-3 ${
+                      isMissed
+                        ? 'bg-[#FFF3ED] border border-[#FED7C3]'
+                        : 'sber-card'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold text-[#0F172A] truncate">
+                        {tx.merchant_name}
+                      </p>
+                      <p className="text-[11px] text-[#64748B] mt-0.5 truncate">
+                        {isSmile
+                          ? 'Оплата улыбкой'
+                          : isMissed
+                            ? 'Карта · был биотерминал'
+                            : 'Оплата картой'}{' '}
+                        ·{' '}
+                        {new Date(tx.created_at).toLocaleDateString('ru-RU', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-[14px] font-bold text-[#0F172A]">−{tx.amount} ₽</p>
+                      {isSmile ? (
+                        <p className="text-[11px] font-semibold text-[#067A3C] mt-0.5">
+                          +{tx.luchiki_earned} Лучиков
+                          {rounding !== '0' ? ` · +${rounding} ₽` : ''}
+                        </p>
+                      ) : isMissed ? (
+                        <p className="text-[11px] font-semibold text-[#C2410C] mt-0.5">
+                          Упущено {tx.missed_luchiki} Лучиков
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+          {(profile?.transactions ?? []).length > 5 && (
+            <button
+              type="button"
+              onClick={() => setShowAllTx((v) => !v)}
+              className="w-full py-2 rounded-full bg-white border border-[#E6EDF3] text-[12px] font-semibold text-[#067A3C]"
+            >
+              {showAllTx
+                ? 'Свернуть историю'
+                : `Показать все (${(profile?.transactions ?? []).length})`}
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Family Piggy Bank Goal & Join Modal */}
+      <AnimatePresence>
+        {piggyModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPiggyModalOpen(false)}
+            className="fixed inset-0 z-50 bg-[#0B131E]/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ y: 50, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 50, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] rounded-[28px] bg-white p-5 space-y-4 shadow-floating relative"
+            >
+              <button
+                type="button"
+                onClick={() => setPiggyModalOpen(false)}
+                aria-label="Закрыть"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#F4F7F9] flex items-center justify-center text-[#64748B]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <h3 className="text-[18px] font-bold text-[#0F172A]">Семейная копилка</h3>
+
+              <div className="space-y-2">
+                <p className="text-[12px] font-semibold text-[#64748B]">Выберите общую цель</p>
+                {FAMILY_GOAL_PRESETS.map((g) => {
+                  const active = g.title === familyGoalTitle;
+                  return (
+                    <button
+                      key={g.title}
+                      type="button"
+                      disabled={piggyBusy}
+                      onClick={() => void handleSelectGoal(g.title, g.luchiki)}
+                      className={`w-full rounded-[16px] px-3.5 py-3 flex items-center justify-between text-left transition ${
+                        active
+                          ? 'bg-[#EEFBF3] border-2 border-[#08A652]'
+                          : 'bg-[#F4F7F9] border border-transparent hover:border-[#CBD5E1]'
+                      }`}
+                    >
+                      <span className="text-[14px] font-semibold text-[#0F172A]">{g.title}</span>
+                      <span className="text-[12px] font-bold text-[#067A3C]">
+                        {g.luchiki} Лучиков
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2 pt-1 border-t border-[#E6EDF3]">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="font-semibold text-[#64748B]">Код вашей семьи:</span>
+                  <button
+                    type="button"
+                    onClick={handleInvite}
+                    className="font-bold text-[#067A3C] hover:underline"
+                  >
+                    {inviteCopied ? `${inviteCode} скопирован ✓` : `${inviteCode} · копировать`}
+                  </button>
+                </div>
+                <p className="text-[12px] font-semibold text-[#64748B]">
+                  Присоединиться по коду друга:
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value)}
+                    placeholder="SMILE-FAM-001"
+                    className="flex-1 bg-[#F4F7F9] border border-[#E6EDF3] rounded-xl px-3 py-2.5 text-[14px] outline-none focus:border-[#08A652]"
+                  />
+                  <SberButton
+                    fullWidth={false}
+                    loading={piggyBusy}
+                    disabled={!joinCode.trim()}
+                    onClick={() => void handleJoinCode()}
+                    className="px-4"
+                  >
+                    Войти
+                  </SberButton>
+                </div>
+              </div>
+
+              {familyMembers.length > 1 && !offlineDemo && (
+                <button
+                  type="button"
+                  disabled={piggyBusy}
+                  onClick={() => void handleLeaveFamily()}
+                  className="w-full py-2.5 rounded-full bg-[#FEF2F2] text-[#DC2626] text-[13px] font-semibold active:scale-[0.98] transition"
+                >
+                  Выйти из общей копилки
+                </button>
+              )}
+
+              {piggyMsg && (
+                <p
+                  className={`text-[12px] font-semibold rounded-xl px-3 py-2 ${
+                    piggyMsg.isError
+                      ? 'text-[#DC2626] bg-[#FEF2F2]'
+                      : 'text-[#067A3C] bg-[#E6F9EE]'
+                  }`}
+                >
+                  {piggyMsg.text}
+                </p>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

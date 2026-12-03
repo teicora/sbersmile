@@ -1,3 +1,4 @@
+from app.schemas.money import Rub
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -27,7 +28,7 @@ class SimulateTransactionResponse(BaseModel):
     method: Literal["smile", "card"]
     status: str
     merchant_name: str
-    amount: float
+    amount: Rub
     has_smile_terminal: bool
     luchiki_earned: int
     base_luchiki: int
@@ -39,12 +40,12 @@ class SimulateTransactionResponse(BaseModel):
     streak_status: str
     streak_at_risk: bool
     streak_freezes: int
-    charity_rounding_rub: float
-    charity_monthly_spent: float
-    charity_monthly_limit: float
+    charity_rounding_rub: Rub
+    charity_monthly_spent: Rub
+    charity_monthly_limit: Rub
     fund_name: str | None = None
     missed_luchiki: int
-    missed_charity_rub: float
+    missed_charity_rub: Rub
     rescue_cost_luchiki: int
     xp: int
     level: int
@@ -59,7 +60,7 @@ class TransactionOut(BaseModel):
     merchant_name: str
     merchant_category: str
     city_code: str
-    amount: float
+    amount: Rub
     method: str
     has_smile_terminal: bool
     luchiki_earned: int
@@ -68,7 +69,7 @@ class TransactionOut(BaseModel):
     streak_before: int
     streak_after: int
     multiplier_applied: float
-    charity_rounding_rub: float
-    missed_charity_rub: float
+    charity_rounding_rub: Rub
+    missed_charity_rub: Rub
     streak_status: str
     created_at: datetime

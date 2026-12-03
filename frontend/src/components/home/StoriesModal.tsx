@@ -1,169 +1,165 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { HeartHandshake, Sparkles, X } from 'lucide-react';
-import type { Story } from '../../types/api';
-
-const THEME_GRADIENTS: Record<string, string> = {
-  ice: 'from-[#0C2538] via-[#101824] to-[#070B12]',
-  emerald: 'from-[#0D2E1A] via-[#101824] to-[#070B12]',
-  aurora: 'from-[#0E292E] via-[#101824] to-[#070B12]',
-  amber: 'from-[#2D210B] via-[#101824] to-[#070B12]',
-};
+import { Trophy, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useApp } from '../../context/AppContext';
+import { DEMO_CHARITY } from '../../data/demoFallback';
+import { api } from '../../services/api';
+import type { CharityOverviewResponse, Story } from '../../types/api';
+import { SberButton } from '../ui/SberButton';
 
 interface StoriesModalProps {
-  stories: Story[];
-  initialIndex: number | null;
+  story: Story | null;
   onClose: () => void;
 }
 
-export function StoriesModal({ stories, initialIndex, onClose }: StoriesModalProps) {
-  const [currentIndex, setCurrentIndex] = useState<number>(initialIndex ?? 0);
+const THEME_BG: Record<string, string> = {
+  emerald: 'bg-gradient-brand text-white',
+  ice: 'bg-gradient-mint-ice text-[#0A2E1A]',
+  aurora: 'bg-gradient-dark-raffle text-white',
+  amber: 'bg-gradient-to-br from-[#FFD233] to-[#FF8A00] text-[#0A2E1A]',
+};
+
+export function StoriesModal({ story, onClose }: StoriesModalProps) {
+  const { userId, offlineDemo } = useApp();
+  const navigate = useNavigate();
+  const [charityOverview, setCharityOverview] = useState<CharityOverviewResponse | null>(null);
+
+  const isCityBattle = Boolean(
+    story &&
+      (story.title.toLowerCase().includes('битв') || story.title.toLowerCase().includes('город')),
+  );
 
   useEffect(() => {
-    if (initialIndex !== null) {
-      setCurrentIndex(initialIndex);
+    if (!isCityBattle) return;
+    let cancelled = false;
+    if (offlineDemo) {
+      setCharityOverview(DEMO_CHARITY);
+      return;
     }
-  }, [initialIndex]);
+    api
+      .getCharityOverview(userId)
+      .then((res) => {
+        if (!cancelled) setCharityOverview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCharityOverview(DEMO_CHARITY);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCityBattle, offlineDemo, userId]);
 
-  useEffect(() => {
-    if (initialIndex === null || stories.length === 0) return;
-
-    const timer = window.setTimeout(() => {
-      if (currentIndex < stories.length - 1) {
-        setCurrentIndex((prev) => prev + 1);
-      } else {
-        onClose();
-      }
-    }, 6000);
-
-    return () => window.clearTimeout(timer);
-  }, [currentIndex, initialIndex, onClose, stories.length]);
-
-  const activeStory = initialIndex !== null ? stories[currentIndex] : null;
-
-  const handleTapZone = (clientX: number, rect: DOMRect) => {
-    const ratio = (clientX - rect.left) / rect.width;
-    if (ratio < 0.35) {
-      if (currentIndex > 0) {
-        setCurrentIndex((prev) => prev - 1);
-      }
-    } else if (currentIndex < stories.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
+  const handleAction = () => {
+    if (!story) return;
+    const t = story.title.toLowerCase();
+    onClose();
+    if (isCityBattle) {
+      navigate('/map');
+    } else if (t.includes('приют') || t.includes('добр') || t.includes('дет') || t.includes('лес')) {
+      navigate('/charity');
+    } else if (t.includes('сезон') || t.includes('путь')) {
+      navigate('/path');
     } else {
-      onClose();
+      navigate('/rewards');
     }
   };
 
+  const cities = charityOverview?.cities ?? [];
+  const userCity = charityOverview?.user_city;
+
   return (
     <AnimatePresence>
-      {activeStory && (
+      {story && (
         <motion.div
-          key="stories-modal-overlay"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center"
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-[#0B131E]/75 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <motion.div
-            key={activeStory.id}
-            initial={{ scale: 0.96, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.96, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={(e) =>
-              handleTapZone(e.clientX, e.currentTarget.getBoundingClientRect())
-            }
-            className={`relative w-full max-w-[430px] h-dvh sm:h-[90dvh] sm:rounded-[2rem] overflow-hidden bg-gradient-to-b ${
-              THEME_GRADIENTS[activeStory.gradient_theme] ?? THEME_GRADIENTS.emerald
-            } border border-white/10 p-5 flex flex-col justify-between select-none cursor-pointer`}
+            initial={{ scale: 0.94, opacity: 0, y: 16 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.94, opacity: 0, y: 16 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[380px] max-h-[88dvh] overflow-y-auto rounded-[28px] bg-white shadow-floating"
           >
-            <div className="space-y-4">
-              <div className="flex gap-1.5">
-                {stories.map((story, idx) => (
-                  <div
-                    key={story.id}
-                    className="h-1 flex-1 rounded-full bg-white/20 overflow-hidden"
-                  >
-                    {idx < currentIndex && <div className="h-full w-full bg-white" />}
-                    {idx === currentIndex && (
-                      <motion.div
-                        key={`progress-${story.id}-${currentIndex}`}
-                        initial={{ width: '0%' }}
-                        animate={{ width: '100%' }}
-                        transition={{ duration: 6, ease: 'linear' }}
-                        className="h-full bg-[#2CE651]"
-                      />
+            <div className={`p-6 relative ${THEME_BG[story.gradient_theme] ?? THEME_BG.emerald}`}>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Закрыть историю"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/15 flex items-center justify-center text-current hover:bg-black/25 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/25 text-[11px] font-bold mb-3">
+                {isCityBattle && <Trophy className="w-3.5 h-3.5" />}
+                {story.badge_text}
+              </span>
+              <h2 className="text-[22px] font-bold leading-7">{story.title}</h2>
+              <p className="text-[14px] opacity-90 mt-1">{story.subtitle}</p>
+              {story.impact_metric && (
+                <div className="mt-4 inline-flex items-center px-3.5 py-1.5 rounded-full bg-white/25 text-[13px] font-bold">
+                  {story.impact_metric}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-[14px] text-[#334155] leading-5">{story.body_text}</p>
+
+              {isCityBattle && cities.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-bold text-[#0F172A]">Рейтинг городов (на 1000 жит.)</span>
+                    {userCity && (
+                      <span className="font-semibold text-[#067A3C]">
+                        {userCity.name}: {userCity.goal_progress_pct}% цели
+                      </span>
                     )}
                   </div>
-                ))}
-              </div>
 
-              <div className="flex items-center justify-between">
-                <span className="px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-bold text-[#38BDF8]">
-                  {activeStory.badge_text}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onClose();
-                  }}
-                  aria-label="Закрыть историю"
-                  className="w-9 h-9 rounded-full bg-black/35 border border-white/15 flex items-center justify-center text-white hover:bg-black/50"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="my-auto space-y-5 text-center px-2">
-              <div className="w-28 h-28 mx-auto rounded-[2rem] bg-white/10 border border-white/15 flex items-center justify-center text-6xl shadow-ice-glow">
-                {activeStory.cover_emoji}
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-2xl font-extrabold text-white leading-tight">
-                  {activeStory.title}
-                </h2>
-                <p className="text-sm font-semibold text-[#2CE651]">
-                  {activeStory.subtitle}
-                </p>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  {activeStory.body_text}
-                </p>
-              </div>
-            </div>
-
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="space-y-2.5 cursor-default"
-            >
-              <div className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-300">
-                  <span>Итог кампании</span>
-                  <span className="font-bold text-white">{activeStory.impact_metric}</span>
-                </div>
-                <div className="flex items-center justify-between text-xs text-slate-300">
-                  <span>Собрано улыбками</span>
-                  <span className="font-bold text-[#38BDF8]">
-                    {activeStory.total_raised_rub.toLocaleString('ru-RU')} ₽ ·{' '}
-                    {activeStory.total_smiles.toLocaleString('ru-RU')} улыбок
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-[#21A038]/20 border border-[#2CE651]/40 px-4 py-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <HeartHandshake className="w-5 h-5 text-[#2CE651]" />
-                  <div>
-                    <p className="text-xs text-slate-200 font-semibold">Ваш личный вклад</p>
-                    <p className="text-[11px] text-slate-400">Через доброе округление Сбера</p>
+                  <div className="space-y-1.5">
+                    {cities.slice(0, 5).map((city) => {
+                      const isUserCity = userCity?.code === city.code;
+                      return (
+                        <div
+                          key={city.code}
+                          className={`rounded-[14px] px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                            isUserCity
+                              ? 'bg-[#EEFBF3] border border-[#10D876]/45'
+                              : 'bg-[#F4F7F9]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`text-[13px] font-bold w-6 ${
+                                city.rank === 1 ? 'text-[#08A652]' : 'text-[#64748B]'
+                              }`}
+                            >
+                              #{city.rank}
+                            </span>
+                            <span className="text-[14px] font-semibold text-[#0F172A] truncate">
+                              {city.name}
+                              {isUserCity ? ' (вы)' : ''}
+                            </span>
+                          </div>
+                          <span className="text-[13px] font-semibold text-[#475569] shrink-0">
+                            {city.smiles_per_1000.toFixed(1)} / 1000
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1 text-base font-black text-[#2CE651]">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {activeStory.personal_contribution_rub.toLocaleString('ru-RU')} ₽
-                </span>
-              </div>
+              )}
+
+              <SberButton onClick={handleAction}>
+                {isCityBattle ? 'Улыбнуться за свой город — на карту' : 'Перейти в раздел'}
+              </SberButton>
             </div>
           </motion.div>
         </motion.div>
