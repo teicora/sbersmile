@@ -72,6 +72,8 @@ class DashboardResponse(BaseModel):
 class CharityOverviewResponse(BaseModel):
 
     charity_rounding_enabled: bool
+    charity_cashback_percent: int = 0
+    cashback_rate_pct: int = 5
     charity_monthly_spent: Rub
     charity_monthly_limit: Rub
     total_charity_contributed: Rub

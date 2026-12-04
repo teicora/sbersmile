@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy import delete, func, select
 
+from app.core.cities import EXTRA_CITIES_BASELINE_CHARITY, EXTRA_CITIES_BASELINE_SMILES
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
 from app.models.charity import CharityFund
@@ -19,6 +20,7 @@ SEED_BASELINE_CITIES_SMILES = {
     "ekaterinburg": 184200,
     "novosibirsk": 176500,
     "moscow": 1264000,
+    **EXTRA_CITIES_BASELINE_SMILES,
 }
 SEED_BASELINE_CITIES_CHARITY = {
     "yakutsk": Decimal("222000.00") - Decimal("34.00"),
@@ -26,6 +28,7 @@ SEED_BASELINE_CITIES_CHARITY = {
     "ekaterinburg": Decimal("712300.00"),
     "novosibirsk": Decimal("645000.00"),
     "moscow": Decimal("4920000.00"),
+    **EXTRA_CITIES_BASELINE_CHARITY,
 }
 SEED_BASELINE_FUNDS_CHARITY = {
     1: Decimal("222000.00") - Decimal("34.00"),

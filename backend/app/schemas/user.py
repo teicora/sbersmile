@@ -1,7 +1,7 @@
 from app.schemas.money import Rub
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 class FundMiniOut(BaseModel):
 
@@ -61,6 +61,8 @@ class UserSummaryOut(BaseModel):
     total_transactions_count: int
     smile_share_pct: float
     charity_rounding_enabled: bool
+    charity_cashback_percent: int = 0
+    cashback_rate_pct: int = 5
     charity_monthly_spent: Rub
     charity_monthly_limit: Rub
     charity_monthly_remaining: Rub
@@ -86,6 +88,7 @@ class OnboardingResponse(BaseModel):
 class SettingsPatchRequest(BaseModel):
 
     charity_rounding_enabled: bool | None = None
+    charity_cashback_percent: int | None = Field(default=None, ge=0, le=100)
     selected_fund_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
     pinless_limit_rub: int | None = Field(default=None, ge=100, le=50000)
     a11y_large_font: bool | None = None
@@ -93,6 +96,13 @@ class SettingsPatchRequest(BaseModel):
     biometrics_status: Literal["active", "paused"] | None = None
     shield_notifications_enabled: bool | None = None
     shield_anti_spoofing_enabled: bool | None = None
+
+    @field_validator("charity_cashback_percent")
+    @classmethod
+    def _validate_charity_cashback_percent(cls, value: int | None) -> int | None:
+        if value is not None and value % 10 != 0:
+            raise ValueError("Процент отчисления от кэшбэка должен быть кратен 10 (0, 10, ..., 100)")
+        return value
 
 class AchievementOut(BaseModel):
 

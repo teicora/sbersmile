@@ -199,8 +199,15 @@ async def update_user_settings(
     user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
 
-    if payload.charity_rounding_enabled is not None:
+    if payload.charity_cashback_percent is not None:
+        user.charity_cashback_percent = payload.charity_cashback_percent
+        user.charity_rounding_enabled = payload.charity_cashback_percent > 0
+    elif payload.charity_rounding_enabled is not None:
         user.charity_rounding_enabled = payload.charity_rounding_enabled
+        if not payload.charity_rounding_enabled:
+            user.charity_cashback_percent = 0
+        elif user.charity_cashback_percent == 0:
+            user.charity_cashback_percent = 10
     if payload.selected_fund_id is not None:
         fund = await db.get(CharityFund, payload.selected_fund_id)
         if fund is None or not fund.is_active:

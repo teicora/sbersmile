@@ -308,6 +308,9 @@ async def resolve_or_provision_user(db: AsyncSession, claims: dict) -> User:
         avatar_initials=(full_name[:1] or "Н").upper(),
         city_code="yakutsk",
         biometrics_status="none",
+        charity_rounding_enabled=False,
+        charity_cashback_percent=0,
+        selected_fund_id=None,
         charity_monthly_period=datetime.now(MOSCOW_TZ).strftime("%Y-%m"),
     )
     db.add(user)

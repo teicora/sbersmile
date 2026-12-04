@@ -128,8 +128,9 @@ export function RewardBottomSheet() {
                         +{formatRub(activePayment.charity_rounding_rub)} ₽ в фонд
                       </p>
                       <p className="text-[11px] text-[#475569] mt-0.5">
-                        За счёт Сбера ({formatRub(activePayment.charity_monthly_spent)}/
-                        {formatRub(activePayment.charity_monthly_limit)} ₽)
+                        {Number(activePayment.charity_rounding_rub) > 0
+                          ? `От кэшбэка (${formatRub(activePayment.charity_monthly_spent)} ₽/мес)`
+                          : 'Отчисления 0% — настроить в «Добро»'}
                       </p>
                     </div>
                   </div>

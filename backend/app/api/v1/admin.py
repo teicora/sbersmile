@@ -48,6 +48,8 @@ async def list_users(
                 User.streak_count,
                 User.biometrics_status,
                 User.has_biometry,
+                User.pinless_limit_rub,
+                User.charity_cashback_percent,
             )
             .join(CityStat, CityStat.code == User.city_code, isouter=True)
             .order_by(User.id)
@@ -64,6 +66,8 @@ async def list_users(
             biometrics_status=biometry_status,
             has_biometry=bool(has_biometry),
             push_subscriptions=int(push_counts.get(user_id, 0)),
+            pinless_limit_rub=int(pinless_limit_rub or 1000),
+            charity_cashback_percent=int(charity_cashback_percent or 0),
         )
         for (
             user_id,
@@ -74,6 +78,8 @@ async def list_users(
             streak,
             biometry_status,
             has_biometry,
+            pinless_limit_rub,
+            charity_cashback_percent,
         ) in rows
     ]
 

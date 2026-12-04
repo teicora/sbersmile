@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.constants import (
     BASE_LUCHIKI_PER_SMILE,
+    CASHBACK_RATE_PCT,
     FLAT_CHECK_ROUNDING_RUB,
     MOSCOW_TZ,
     STREAK_RESCUE_COST_LUCHIKI,
@@ -142,14 +143,21 @@ def _calculate_raw_rounding(amount: Decimal) -> Decimal:
         return FLAT_CHECK_ROUNDING_RUB
     return (Decimal("10.00") - remainder).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+def _calculate_cashback_charity(user: User, amount: Decimal) -> Decimal:
+    pct = int(getattr(user, "charity_cashback_percent", 0) or 0)
+    if pct <= 0:
+        return Decimal("0.00")
+    normalized = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    cashback_rub = (normalized * CASHBACK_RATE_PCT / Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return (cashback_rub * Decimal(pct) / Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
 def _calculate_allowed_rounding(user: User, amount: Decimal) -> Decimal:
-    if not user.charity_rounding_enabled:
-        return Decimal("0.00")
-    remaining = user.charity_monthly_limit - user.charity_monthly_spent
-    if remaining <= Decimal("0.00"):
-        return Decimal("0.00")
-    raw = _calculate_raw_rounding(amount)
-    return min(raw, remaining)
+    return _calculate_cashback_charity(user, amount)
 
 def _sync_level(user: User) -> None:
     user.level = 1 + (user.xp // XP_PER_LEVEL)
@@ -384,7 +392,9 @@ async def build_user_summary(session: AsyncSession, user: User) -> UserSummaryOu
         total_smiles_count=user.total_smiles_count,
         total_transactions_count=user.total_transactions_count,
         smile_share_pct=_smile_share_pct(user),
-        charity_rounding_enabled=user.charity_rounding_enabled,
+        charity_rounding_enabled=user.charity_cashback_percent > 0,
+        charity_cashback_percent=int(user.charity_cashback_percent),
+        cashback_rate_pct=int(CASHBACK_RATE_PCT),
         charity_monthly_spent=float(user.charity_monthly_spent),
         charity_monthly_limit=float(user.charity_monthly_limit),
         charity_monthly_remaining=float(remaining_charity),
@@ -516,6 +526,26 @@ async def simulate_payment(
             status_code=status.HTTP_409_CONFLICT,
             detail="Оплата улыбкой приостановлена или биометрия не подключена в Настройках",
         )
+
+    if payload.method == "smile" and payload.amount > Decimal(user.pinless_limit_rub):
+        if not payload.pin_code:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "PIN_REQUIRED",
+                    "message": f"Сумма превышает лимит без ПИН-кода ({user.pinless_limit_rub} ₽) — введите код подтверждения",
+                    "pinless_limit_rub": int(user.pinless_limit_rub),
+                },
+            )
+        if payload.pin_code.strip() != "1234":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "INVALID_PIN",
+                    "message": "Неверный ПИН-код (демо-код: 1234)",
+                    "pinless_limit_rub": int(user.pinless_limit_rub),
+                },
+            )
 
     today_msk = datetime.now(MOSCOW_TZ).date()
     streak_before = _effective_streak(user, today_msk)

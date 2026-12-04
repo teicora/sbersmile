@@ -353,21 +353,24 @@ export function SettingsPage() {
               </div>
               <div className="min-w-0">
                 <p className="text-[14.5px] font-semibold text-[#101828] leading-5">
-                  Пуши после оплаты
+                  Push-уведомления
                 </p>
-                <p className="text-[12.5px] text-[#526071] leading-4 mt-0.5">
-                  {pushBusy
-                    ? pushState === 'subscribed'
-                      ? 'Отключаем…'
-                      : 'Подключаем…'
-                    : pushState === 'loading'
-                      ? 'Проверяем статус…'
-                      : pushState === 'blocked'
-                        ? 'Заблокированы в настройках браузера'
-                        : pushState === 'unsupported'
-                          ? 'Доступны по HTTPS или на localhost'
-                          : 'Мгновенное уведомление после улыбки на кассе'}
-                </p>
+                {(pushBusy ||
+                  pushState === 'loading' ||
+                  pushState === 'blocked' ||
+                  pushState === 'unsupported') && (
+                  <p className="text-[12.5px] text-[#526071] leading-4 mt-0.5">
+                    {pushBusy
+                      ? pushState === 'subscribed'
+                        ? 'Отключаем…'
+                        : 'Подключаем…'
+                      : pushState === 'loading'
+                        ? 'Проверяем статус…'
+                        : pushState === 'blocked'
+                          ? 'Заблокированы в настройках браузера'
+                          : 'Доступны по HTTPS или на localhost'}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -377,7 +380,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 role="switch"
-                aria-label="Пуши после оплаты"
+                aria-label="Push-уведомления"
                 aria-checked={pushState === 'subscribed'}
                 disabled={pushBusy || pushState === 'loading'}
                 onClick={() => handlePushToggle(pushState !== 'subscribed')}

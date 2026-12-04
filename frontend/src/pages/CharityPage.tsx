@@ -5,7 +5,14 @@ import { useApp } from '../context/AppContext';
 import { DEMO_CHARITY } from '../data/demoFallback';
 import { api } from '../services/api';
 import type { CharityFund, CharityOverviewResponse } from '../types/api';
-import { formatRub, rubNumber } from '../utils/money';
+import { formatRub } from '../utils/money';
+
+const PERCENT_STEPS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] as const;
+
+function snapToStep10(raw: number): number {
+  const clamped = Math.min(100, Math.max(0, Math.round(raw / 10) * 10));
+  return clamped;
+}
 
 function FundIcon({ fund }: { fund: CharityFund }) {
   const key = `${fund.slug} ${fund.category} ${fund.name}`.toLowerCase();
@@ -21,22 +28,30 @@ function FundIcon({ fund }: { fund: CharityFund }) {
 export function CharityPage() {
   const { userId, offlineDemo, dataVersion, refreshDashboard } = useApp();
   const [data, setData] = useState<CharityOverviewResponse | null>(null);
+  const [sliderPct, setSliderPct] = useState<number>(0);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [toggling, setToggling] = useState(false);
+  const [savingPct, setSavingPct] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     if (offlineDemo) {
       setData(DEMO_CHARITY);
+      setSliderPct(snapToStep10(DEMO_CHARITY.charity_cashback_percent ?? 0));
       return;
     }
     api
       .getCharityOverview(userId)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          setSliderPct(snapToStep10(res.charity_cashback_percent ?? 0));
+        }
       })
       .catch(() => {
-        if (!cancelled) setData(DEMO_CHARITY);
+        if (!cancelled) {
+          setData(DEMO_CHARITY);
+          setSliderPct(snapToStep10(DEMO_CHARITY.charity_cashback_percent ?? 0));
+        }
       });
     return () => {
       cancelled = true;
@@ -54,25 +69,59 @@ export function CharityPage() {
     );
   }
 
-  const spent = rubNumber(data.charity_monthly_spent);
-  const limit = Math.max(1, rubNumber(data.charity_monthly_limit));
-  const limitPct = Math.min(100, Math.round((spent / limit) * 100));
-  const totalRub = rubNumber(data.total_charity_contributed);
-  const foodKg = Math.max(1, Math.round(totalRub / 62));
+  const cashbackRate = data.cashback_rate_pct || 5;
+  const examplePurchase = 1000;
+  const exampleCashback = (examplePurchase * cashbackRate) / 100;
+  const exampleDonation = (exampleCashback * sliderPct) / 100;
+  const exampleKeep = exampleCashback - exampleDonation;
 
-  const handleToggleRounding = async () => {
-    if (toggling) return;
-    const next = !data.charity_rounding_enabled;
-    setData({ ...data, charity_rounding_enabled: next });
+  const commitPercent = async (rawNext: number) => {
+    const nextPct = snapToStep10(rawNext);
+    const prevPct = snapToStep10(data.charity_cashback_percent ?? 0);
+    setSliderPct(nextPct);
+    if (nextPct === prevPct) return;
+
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            charity_cashback_percent: nextPct,
+            charity_rounding_enabled: nextPct > 0,
+          }
+        : prev,
+    );
     if (offlineDemo) return;
-    setToggling(true);
+
+    setSavingPct(true);
     try {
-      await api.updateUserSettings(userId, { charity_rounding_enabled: next });
+      const updated = await api.updateUserSettings(userId, {
+        charity_cashback_percent: nextPct,
+      });
+      const confirmed = snapToStep10(updated.charity_cashback_percent ?? nextPct);
+      setSliderPct(confirmed);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              charity_cashback_percent: confirmed,
+              charity_rounding_enabled: confirmed > 0,
+            }
+          : prev,
+      );
       await refreshDashboard();
     } catch {
-      setData((prev) => (prev ? { ...prev, charity_rounding_enabled: !next } : prev));
+      setSliderPct(prevPct);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              charity_cashback_percent: prevPct,
+              charity_rounding_enabled: prevPct > 0,
+            }
+          : prev,
+      );
     } finally {
-      setToggling(false);
+      setSavingPct(false);
     }
   };
 
@@ -122,61 +171,125 @@ export function CharityPage() {
         </span>
       </div>
 
-      <div className="sber-card p-4 space-y-3.5">
+      <div className="sber-card p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <SberKot mood="charity" className="w-14 h-14 shrink-0" />
             <div className="min-w-0">
               <h2 className="text-[15.5px] font-bold text-[#101828] leading-5">
-                Доброе округление
+                Отчисление от кэшбэка
               </h2>
-              <p className="text-[12.5px] text-[#0E6E36] font-medium mt-0.5 leading-4">
-                За счёт Сбера — с вас 0 ₽ сверху
+              <p className="text-[12.5px] text-[#526071] mt-0.5 leading-4">
+                Доля вашего кэшбэка {cashbackRate}% в выбранный фонд
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-label="Доброе округление от Сбера"
-            aria-checked={data.charity_rounding_enabled}
-            disabled={toggling}
-            onClick={() => void handleToggleRounding()}
-            className={`relative w-[50px] h-[30px] rounded-full transition-colors duration-150 shrink-0 ${
-              data.charity_rounding_enabled ? 'bg-[#159E4C]' : 'bg-[#CBD5E1]'
+          <span
+            className={`px-3 py-1.5 rounded-full text-[15px] font-bold tabular-nums shrink-0 transition-colors ${
+              sliderPct > 0
+                ? 'bg-[#EAF7EF] text-[#0E6E36]'
+                : 'bg-[#F2F4F7] text-[#526071]'
             }`}
           >
-            <span
-              className={`absolute top-[3px] left-[3px] w-6 h-6 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                data.charity_rounding_enabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+            {sliderPct}%
+          </span>
         </div>
 
-        <div className="rounded-[16px] bg-[#F6F8FA] px-3.5 py-3 space-y-2">
+        <div className="space-y-2">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={10}
+            value={sliderPct}
+            disabled={savingPct}
+            aria-label="Процент отчисления от кэшбэка"
+            aria-valuetext={`${sliderPct}%`}
+            onChange={(event) => {
+              const next = snapToStep10(Number(event.target.value));
+              setSliderPct(next);
+            }}
+            onPointerUp={(event) => {
+              void commitPercent(Number((event.target as HTMLInputElement).value));
+            }}
+            onTouchEnd={(event) => {
+              void commitPercent(Number((event.target as HTMLInputElement).value));
+            }}
+            onKeyUp={(event) => {
+              void commitPercent(Number((event.target as HTMLInputElement).value));
+            }}
+            style={{
+              background: `linear-gradient(to right, #159E4C 0%, #159E4C ${sliderPct}%, #E4E8EE ${sliderPct}%, #E4E8EE 100%)`,
+            }}
+            className="w-full h-2 rounded-full appearance-none cursor-pointer accent-[#159E4C] disabled:opacity-60"
+          />
+
+          <div className="grid grid-cols-11 gap-0.5 pt-0.5">
+            {PERCENT_STEPS.map((step) => {
+              const active = sliderPct === step;
+              const showLabel = step % 20 === 0;
+              return (
+                <button
+                  key={step}
+                  type="button"
+                  disabled={savingPct}
+                  onClick={() => void commitPercent(step)}
+                  aria-label={`${step}%`}
+                  className="flex flex-col items-center gap-1 py-0.5 group focus:outline-none"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                      step <= sliderPct ? 'bg-[#159E4C]' : 'bg-[#CBD5E1] group-hover:bg-[#94A3B8]'
+                    }`}
+                  />
+                  <span
+                    className={`text-[10px] tabular-nums leading-none ${
+                      active
+                        ? 'font-bold text-[#0E6E36]'
+                        : showLabel
+                          ? 'font-medium text-[#64748B]'
+                          : 'text-transparent select-none'
+                    }`}
+                  >
+                    {step}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-[16px] bg-[#F6F8FA] px-3.5 py-3 space-y-1.5">
           <div className="flex items-center justify-between text-[12.5px]">
-            <span className="text-[#526071] font-medium">Банк направил за месяц</span>
+            <span className="text-[#526071] font-medium">Отчислено за месяц</span>
             <span className="font-bold text-[#101828] tabular-nums">
-              {formatRub(data.charity_monthly_spent)} из {formatRub(data.charity_monthly_limit)} ₽
+              {formatRub(data.charity_monthly_spent)} ₽
             </span>
           </div>
-          <div className="h-2 rounded-full bg-[#E4E8EE] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#159E4C] transition-all duration-300"
-              style={{ width: `${limitPct}%` }}
-            />
-          </div>
           <p className="text-[12px] text-[#526071] leading-4">
-            Например, с покупки на 243 ₽ банк сам переведёт 7 ₽ в фонд. Ваш вклад уже равен
-            примерно {foodKg} кг корма для приюта.
+            {sliderPct === 0 ? (
+              'Отчисления отключены (0%). Сдвиньте ползунок с шагом 10%, чтобы направлять часть кэшбэка в выбранный фонд.'
+            ) : (
+              <>
+                С покупки на {examplePurchase.toLocaleString('ru-RU')} ₽ начислится{' '}
+                <strong className="text-[#101828]">{formatRub(exampleCashback)} ₽</strong> кэшбэка:{' '}
+                <strong className="text-[#0E6E36]">{formatRub(exampleDonation)} ₽</strong> уйдёт в
+                фонд, а <strong className="text-[#101828]">{formatRub(exampleKeep)} ₽</strong>{' '}
+                останется вам.
+              </>
+            )}
           </p>
         </div>
       </div>
 
       <section className="space-y-2.5">
-        <h2 className="text-[16px] font-bold text-[#101828] px-0.5">Куда идут переводы</h2>
+        <div className="flex items-center justify-between px-0.5">
+          <h2 className="text-[16px] font-bold text-[#101828]">Куда идут переводы</h2>
+          {sliderPct > 0 && !data.selected_fund_id && (
+            <span className="text-[11.5px] font-semibold text-[#B45309]">Выберите фонд</span>
+          )}
+        </div>
 
         <div className="space-y-2.5">
           {data.funds.map((fund) => {

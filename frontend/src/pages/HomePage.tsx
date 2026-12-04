@@ -11,6 +11,7 @@ import {
   Snowflake,
   Sparkles,
 } from 'lucide-react';
+import { MiniGamesSection } from '../components/home/MiniGamesSection';
 import { StoriesModal } from '../components/home/StoriesModal';
 import { StoriesRow } from '../components/home/StoriesRow';
 import { SberButton } from '../components/ui/SberButton';
@@ -63,6 +64,7 @@ export function HomePage() {
           <div className="h-24 rounded-[20px] bg-white" />
           <div className="h-24 rounded-[20px] bg-white" />
         </div>
+        <div className="h-[135px] rounded-[18px] bg-white" />
         <div className="h-44 rounded-[20px] bg-white" />
       </div>
     );
@@ -317,6 +319,8 @@ export function HomePage() {
           </p>
         </button>
       </div>
+
+      <MiniGamesSection />
 
       <section className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between px-0.5">

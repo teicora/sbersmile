@@ -122,6 +122,8 @@ class BiometricStateResponse(BaseModel):
     verification_delay_seconds: int
     step_gosuslugi_biometry: bool
     step_sbol_linked: bool
+    pinless_limit_rub: int = 1000
+    charity_cashback_percent: int = 0
 
 
 class AdminUserRow(BaseModel):
@@ -135,3 +137,5 @@ class AdminUserRow(BaseModel):
     biometrics_status: str
     has_biometry: bool
     push_subscriptions: int
+    pinless_limit_rub: int = 1000
+    charity_cashback_percent: int = 0

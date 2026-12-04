@@ -1,3 +1,5 @@
+import { isTokenExpiringSoon, renewOperatorSession } from './auth';
+
 export interface TerminalPoint {
   id: number;
   name: string;
@@ -17,6 +19,8 @@ export interface AdminUser {
   biometrics_status: string;
   has_biometry: boolean;
   push_subscriptions: number;
+  pinless_limit_rub?: number;
+  charity_cashback_percent?: number;
 }
 
 export interface Overview {
@@ -35,6 +39,8 @@ export interface BiometryState {
   verification_delay_seconds: number;
   step_gosuslugi_biometry: boolean;
   step_sbol_linked: boolean;
+  pinless_limit_rub?: number;
+  charity_cashback_percent?: number;
 }
 
 export interface PushStat {
@@ -85,6 +91,12 @@ export function formatAdminDetail(raw: unknown, status: number): string {
   if (typeof raw === 'string' && raw.trim()) {
     return raw;
   }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as { message?: unknown };
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      return obj.message;
+    }
+  }
   if (Array.isArray(raw)) {
     const messages = raw
       .map((item) => {
@@ -118,19 +130,34 @@ export function generateIdempotencyKey(): string {
   return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+async function resolveActiveToken(token?: string | null): Promise<string | null | undefined> {
+  if (!token) return token;
+  if (!isTokenExpiringSoon(token, 45_000)) return token;
+  return (await renewOperatorSession()) ?? token;
+}
+
 async function request<T>(
   path: string,
   options: { token?: string | null; method?: string; body?: unknown } = {},
+  retried = false,
 ): Promise<T> {
+  const activeToken = retried ? options.token : await resolveActiveToken(options.token);
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
 
   const response = await fetch(`${API_BASE}${path}`, {
     method: options.method ?? (options.body !== undefined ? 'POST' : 'GET'),
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
+
+  if (response.status === 401 && activeToken && !retried) {
+    const renewed = await renewOperatorSession();
+    if (renewed) {
+      return request<T>(path, { ...options, token: renewed }, true);
+    }
+  }
 
   if (!response.ok) {
     let detail = `Ошибка ${response.status}`;
@@ -194,31 +221,67 @@ export const adminApi = {
       method: 'smile' | 'card';
       has_smile_terminal: boolean;
       idempotency_key: string;
+      pin_code?: string;
     },
-  ): Promise<{ status: number; data: SimulateResponse & { detail?: string } }> {
+  ): Promise<{
+    status: number;
+    data: SimulateResponse & {
+      detail?: string;
+      detailCode?: string;
+      pinlessLimitRub?: number;
+    };
+  }> {
     return (async () => {
-      const response = await fetch(`${API_BASE}/transactions/simulate`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
-      let data: SimulateResponse & { detail?: string };
+      const sendRequest = async (bearer: string | null | undefined) =>
+        fetch(`${API_BASE}/transactions/simulate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+
+      const initialToken = await resolveActiveToken(token);
+      let response = await sendRequest(initialToken);
+      if (response.status === 401 && initialToken) {
+        const renewed = await renewOperatorSession();
+        if (renewed) {
+          response = await sendRequest(renewed);
+        }
+      }
+
+      let data: SimulateResponse & {
+        detail?: string;
+        detailCode?: string;
+        pinlessLimitRub?: number;
+      };
       try {
         const raw = (await response.json()) as SimulateResponse & { detail?: unknown };
+        const detailObj =
+          raw?.detail && typeof raw.detail === 'object' && !Array.isArray(raw.detail)
+            ? (raw.detail as { code?: unknown; pinless_limit_rub?: unknown })
+            : null;
         data = {
           ...raw,
           detail:
             raw && 'detail' in raw && raw.detail !== undefined
               ? formatAdminDetail(raw.detail, response.status)
               : undefined,
+          detailCode: typeof detailObj?.code === 'string' ? detailObj.code : undefined,
+          pinlessLimitRub:
+            typeof detailObj?.pinless_limit_rub === 'number'
+              ? detailObj.pinless_limit_rub
+              : undefined,
         };
       } catch {
         data = {
           detail: response.statusText || `Ошибка сервера (${response.status})`,
-        } as SimulateResponse & { detail?: string };
+        } as SimulateResponse & {
+          detail?: string;
+          detailCode?: string;
+          pinlessLimitRub?: number;
+        };
       }
       return { status: response.status, data };
     })();

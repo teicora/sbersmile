@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import CASHBACK_RATE_PCT
 from app.core.security import user_id_from_token_or_path
 from app.db.session import get_db
 from app.models.charity import CharityFund
@@ -101,7 +102,9 @@ async def get_charity_overview(
         user_city_out = cities[0]
 
     return CharityOverviewResponse(
-        charity_rounding_enabled=user.charity_rounding_enabled,
+        charity_rounding_enabled=user.charity_cashback_percent > 0,
+        charity_cashback_percent=int(user.charity_cashback_percent),
+        cashback_rate_pct=int(CASHBACK_RATE_PCT),
         charity_monthly_spent=float(user.charity_monthly_spent),
         charity_monthly_limit=float(user.charity_monthly_limit),
         total_charity_contributed=float(user.total_charity_contributed),

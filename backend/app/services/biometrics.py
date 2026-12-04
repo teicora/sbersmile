@@ -70,4 +70,6 @@ def state(user: User) -> dict:
         "verification_delay_seconds": get_settings().EBS_VERIFICATION_SECONDS,
         "step_gosuslugi_biometry": user.step_gosuslugi_biometry,
         "step_sbol_linked": user.step_sbol_linked,
+        "pinless_limit_rub": int(user.pinless_limit_rub),
+        "charity_cashback_percent": int(user.charity_cashback_percent),
     }

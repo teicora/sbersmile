@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
 BASE_LUCHIKI_PER_SMILE = 10
+CASHBACK_RATE_PCT = Decimal("5")
 MONTHLY_CHARITY_LIMIT_RUB = Decimal("100.00")
 FLAT_CHECK_ROUNDING_RUB = Decimal("5.00")
 STREAK_RESCUE_COST_LUCHIKI = 30

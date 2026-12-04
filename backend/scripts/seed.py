@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cities import EXTRA_RUSSIAN_CITIES
 from app.core.constants import MOSCOW_TZ
 from app.db.session import AsyncSessionLocal, engine
 from app.models.achievement import Achievement, UserAchievement
@@ -615,12 +616,39 @@ def _reset_demo_progress(*users: User) -> None:
         user.last_smile_date = None
 
 
+async def _seed_extra_cities(session: AsyncSession, *, demo_data: bool) -> None:
+    existing_codes = set((await session.scalars(select(CityStat.code))).all())
+    added = False
+    for item in EXTRA_RUSSIAN_CITIES:
+        if item["code"] in existing_codes:
+            continue
+        session.add(
+            CityStat(
+                code=item["code"],
+                name=item["name"],
+                region_badge=item["region_badge"],
+                total_smiles=item["total_smiles"] if demo_data else 0,
+                smiles_per_1000=item["smiles_per_1000"] if demo_data else Decimal("0"),
+                total_charity_rub=item["total_charity_rub"] if demo_data else Decimal("0.00"),
+                active_users_count=item["active_users_count"] if demo_data else 0,
+                goal_title=item["goal_title"],
+                goal_progress_pct=item["goal_progress_pct"] if demo_data else Decimal("0.00"),
+                goal_smiles=item["goal_smiles"],
+            )
+        )
+        added = True
+    if added:
+        await session.flush()
+
+
 async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> None:
     now = datetime.now(timezone.utc)
     period = now.astimezone(MOSCOW_TZ).strftime("%Y-%m")
 
     if await session.scalar(select(Terminal.id).limit(1)) is None:
         await _seed_reference_data(session, demo_data=demo_data)
+    await _sync_postgres_sequences(session)
+    await _seed_extra_cities(session, demo_data=demo_data)
     await _seed_rewards(session)
     await _seed_achievements(session)
     await _seed_stories(session, demo_data=demo_data)
@@ -660,6 +688,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
         total_transactions_count=5,
         coffee_smiles_count=2,
         charity_rounding_enabled=True,
+        charity_cashback_percent=20,
         charity_monthly_spent=Decimal("34.00"),
         charity_monthly_limit=Decimal("100.00"),
         charity_monthly_period=period,
@@ -696,12 +725,13 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
         raffle_tickets=0,
         total_smiles_count=0,
         total_transactions_count=0,
-        charity_rounding_enabled=True,
+        charity_rounding_enabled=False,
+        charity_cashback_percent=0,
         charity_monthly_spent=Decimal("0.00"),
         charity_monthly_limit=Decimal("100.00"),
         charity_monthly_period=period,
         total_charity_contributed=Decimal("0.00"),
-        selected_fund_id=1,
+        selected_fund_id=None,
         pinless_limit_rub=1000,
         a11y_large_font=False,
     )

@@ -2,18 +2,20 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
-  Loader2,
   RefreshCw,
   Send,
-  Users,
   XCircle,
 } from 'lucide-react';
 import { adminApi, type AdminUser, type PushSendResult, type PushStat } from '../api';
+import { ClientSelector } from '../components/ClientSelector';
+import { AdminButton } from '../components/ui/AdminButton';
+import { PanelHeader } from '../components/ui/PanelHeader';
 
 interface Props {
   token: string | null;
   users: AdminUser[];
   selectedUserId: number | null;
+  onSelectUser: (userId: number) => void;
   onSent: () => void;
   onUnauthorized: (error: unknown) => void;
 }
@@ -21,25 +23,32 @@ interface Props {
 const TEMPLATES = [
   {
     label: 'Награда',
-    title: 'Вам доступна награда 🎁',
-    body: 'Хватит Лучиков на «Заморозку стрика» — заберите в «Лукошке», пока она не ушла.',
+    title: 'Вам доступна награда',
+    body: 'Хватит Лучиков на заморозку серии — заберите её в разделе «Лучики».',
     url: '/rewards',
   },
   {
-    label: 'Стрик',
-    title: 'Стрик под угрозой ⏳',
-    body: 'До конца дня осталось 3 часа. Оплатите улыбкой, чтобы сохранить серию.',
+    label: 'Серия под угрозой',
+    title: 'Серия улыбок под угрозой',
+    body: 'До конца недели осталось немного времени. Оплатите улыбкой, чтобы сохранить множитель.',
     url: '/',
   },
   {
     label: 'Добро',
-    title: 'Спасибо за доброе округление ❤️',
-    body: 'В этом месяце вы округлили 73 ₽ — они уже ушли в «Приют для животных Якутии».',
+    title: 'Спасибо за доброе округление',
+    body: 'В этом месяце банк направил ваши округления в выбранный фонд «СберВместе».',
     url: '/charity',
   },
 ];
 
-export function PushPanel({ token, users, selectedUserId, onSent, onUnauthorized }: Props) {
+export function PushPanel({
+  token,
+  users,
+  selectedUserId,
+  onSelectUser,
+  onSent,
+  onUnauthorized,
+}: Props) {
   const [recipient, setRecipient] = useState<'all' | number>('all');
   const [title, setTitle] = useState(TEMPLATES[0].title);
   const [body, setBody] = useState(TEMPLATES[0].body);
@@ -71,6 +80,13 @@ export function PushPanel({ token, users, selectedUserId, onSent, onUnauthorized
       setRecipient(selectedUserId);
     }
   }, [selectedUserId]);
+
+  const handleRecipientChange = (next: number | 'all') => {
+    setRecipient(next);
+    if (typeof next === 'number') {
+      onSelectUser(next);
+    }
+  };
 
   const applyTemplate = (template: (typeof TEMPLATES)[number]) => {
     setTitle(template.title);
@@ -125,167 +141,136 @@ export function PushPanel({ token, users, selectedUserId, onSent, onUnauthorized
     }
   };
 
-  const activeTotal = stats.reduce((sum, row) => sum + row.active, 0);
-
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-      <section className="xl:col-span-7 rounded-3xl bg-[#101824] border border-white/10 p-5 space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-[#38BDF8]/15 border border-[#38BDF8]/30 flex items-center justify-center text-[#38BDF8]">
-            <BellRing className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-extrabold text-white">Отправка push-уведомления</h2>
-            <p className="text-[11px] text-slate-400">
-              Web Push через VAPID: приходит даже при закрытом приложении
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {TEMPLATES.map((template) => (
-            <button
-              key={template.label}
-              type="button"
-              onClick={() => applyTemplate(template)}
-              className="px-3 py-1.5 rounded-full bg-[#070B12] border border-white/10 text-[11px] font-semibold text-slate-300 hover:border-[#38BDF8]/40 hover:text-white"
-            >
-              {template.label}
-            </button>
-          ))}
-        </div>
+      <section className="xl:col-span-7 sber-card p-5 space-y-4">
+        <PanelHeader
+          icon={BellRing}
+          tone="info"
+          title="Push-уведомления"
+        />
 
         <div className="space-y-1.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Получатель
-          </span>
+          <span className="text-[12.5px] font-medium text-[#526071]">Шаблоны</span>
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setRecipient('all')}
-              className={`px-3 py-2 rounded-2xl border text-xs font-bold inline-flex items-center gap-1.5 ${
-                recipient === 'all'
-                  ? 'bg-[#2CE651]/15 border-[#2CE651] text-[#2CE651]'
-                  : 'bg-[#070B12] border-white/10 text-slate-300'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              Все подписчики ({activeTotal})
-            </button>
-            {users.map((user) => (
+            {TEMPLATES.map((template) => (
               <button
-                key={user.id}
+                key={template.label}
                 type="button"
-                onClick={() => setRecipient(user.id)}
-                className={`px-3 py-2 rounded-2xl border text-xs font-bold ${
-                  recipient === user.id
-                    ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
-                    : 'bg-[#070B12] border-white/10 text-slate-300'
-                }`}
+                onClick={() => applyTemplate(template)}
+                className="px-3 py-1.5 rounded-full bg-[#F6F8FA] border border-[#E2E7EE] text-[12px] font-semibold text-[#344054] hover:border-[#159E4C] hover:text-[#101828] transition"
               >
-                {user.full_name} · {user.push_subscriptions} устр.
+                {template.label}
               </button>
             ))}
           </div>
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Заголовок
-          </span>
+        <div className="space-y-1.5">
+          <span className="text-[12.5px] font-medium text-[#526071]">Получатель</span>
+          <ClientSelector
+            variant="pills"
+            users={users}
+            value={recipient}
+            onChange={handleRecipientChange}
+            allowAll
+            allLabel="Все"
+            renderMeta={(user) => `${user.push_subscriptions} устр.`}
+          />
+        </div>
+
+        <label className="block space-y-1.5">
+          <span className="text-[12.5px] font-medium text-[#526071]">Заголовок</span>
           <input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             maxLength={80}
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B12] border border-white/15 text-sm text-white focus:border-[#38BDF8] focus:outline-none"
+            className="w-full px-3.5 py-2.5 rounded-[14px] bg-[#F6F8FA] border border-[#E2E7EE] text-[14px] text-[#101828] focus:bg-white focus:border-[#159E4C] focus:outline-none transition-colors"
           />
         </label>
 
-        <label className="block space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Текст</span>
+        <label className="block space-y-1.5">
+          <span className="text-[12.5px] font-medium text-[#526071]">Текст</span>
           <textarea
             value={body}
             onChange={(event) => setBody(event.target.value)}
             maxLength={240}
             rows={3}
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B12] border border-white/15 text-sm text-white focus:border-[#38BDF8] focus:outline-none resize-none"
+            className="w-full px-3.5 py-2.5 rounded-[14px] bg-[#F6F8FA] border border-[#E2E7EE] text-[14px] text-[#101828] focus:bg-white focus:border-[#159E4C] focus:outline-none resize-none transition-colors"
           />
-          <span className="text-[10px] text-slate-500">{body.length}/240</span>
+          <span className="text-[11px] text-[#667085] tabular-nums">{body.length} / 240</span>
         </label>
 
-        <label className="block space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Куда открыть по нажатию
-          </span>
+        <label className="block space-y-1.5">
+          <span className="text-[12.5px] font-medium text-[#526071]">Ссылка</span>
           <input
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             placeholder="/rewards"
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B12] border border-white/15 text-sm text-white focus:border-[#38BDF8] focus:outline-none"
+            className="w-full px-3.5 py-2.5 rounded-[14px] bg-[#F6F8FA] border border-[#E2E7EE] text-[14px] text-[#101828] focus:bg-white focus:border-[#159E4C] focus:outline-none transition-colors"
           />
         </label>
 
-        <button
-          type="button"
+        <AdminButton
+          loading={busy}
+          loadingText="Отправляем…"
+          disabled={!token}
           onClick={() => void send()}
-          disabled={busy || !token}
-          className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#21A038] to-[#2CE651] text-[#070B12] font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50"
         >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          Отправить push
-        </button>
+          <Send className="w-4 h-4" aria-hidden="true" />
+          <span>Отправить</span>
+        </AdminButton>
 
         {result && (
-          <div className="rounded-2xl bg-[#2CE651]/10 border border-[#2CE651]/30 px-3.5 py-2.5 text-xs text-[#2CE651] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" />
-            Доставлено: {result.sent} из {result.subscriptions}
-            {result.failed > 0 && <span className="text-amber-300">· ошибок {result.failed}</span>}
+          <div className="rounded-[14px] bg-[#EAF7EF] border border-[#C6EBD4] px-3.5 py-2.5 text-[13px] font-semibold text-[#0E6E36] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              Доставлено: {result.sent} из {result.subscriptions}
+              {result.failed > 0 ? `, ошибок: ${result.failed}` : ''}
+            </span>
           </div>
         )}
 
         {error && (
-          <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-300 flex items-center gap-2">
-            <XCircle className="w-4 h-4" />
-            {error}
+          <div className="rounded-[14px] bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] font-medium text-[#B91C1C] flex items-center gap-2">
+            <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </div>
         )}
       </section>
 
       <section className="xl:col-span-5 space-y-4">
-        <div className="rounded-3xl bg-[#101824] border border-white/10 p-4 space-y-3">
+        <div className="sber-card p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold text-white">Подписки устройств</h3>
+            <h3 className="text-[14.5px] font-bold text-[#101828]">Подписки</h3>
             <button
               type="button"
               onClick={() => void loadStats()}
-              className="text-[11px] text-slate-400 hover:text-white inline-flex items-center gap-1"
+              className="text-[12px] font-semibold text-[#526071] hover:text-[#101828] inline-flex items-center gap-1 transition"
             >
-              <RefreshCw className="w-3 h-3" />
-              Обновить
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Обновить</span>
             </button>
           </div>
 
           {stats.length === 0 ? (
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Пока нет подписок. Откройте PWA на этом устройстве → «Профиль» → включите
-              «Push-уведомления».
-            </p>
+            <p className="text-[12.5px] text-[#526071] leading-5">Подписок пока нет</p>
           ) : (
-            <div className="space-y-1.5">
+            <div className="rounded-[16px] border border-[#E6EAF0] overflow-hidden divide-y divide-[#EFF2F6]">
               {stats.map((row) => (
                 <div
                   key={row.user_id}
-                  className="rounded-xl bg-[#070B12] border border-white/10 px-3 py-2 flex items-center justify-between text-[11px]"
+                  className="bg-white px-3.5 py-2.5 flex items-center justify-between text-[12.5px] gap-2"
                 >
                   <div className="min-w-0">
-                    <p className="font-bold text-white truncate">{row.full_name}</p>
-                    <p className="text-slate-400">{row.phone}</p>
+                    <p className="font-semibold text-[#101828] truncate">{row.full_name}</p>
+                    <p className="text-[#526071] text-[11.5px]">{row.phone}</p>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full font-bold ${
+                    className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold tabular-nums ${
                       row.active > 0
-                        ? 'bg-[#2CE651]/15 text-[#2CE651]'
-                        : 'bg-white/10 text-slate-300'
+                        ? 'bg-[#EAF7EF] text-[#0E6E36]'
+                        : 'bg-[#F2F4F7] text-[#526071]'
                     }`}
                   >
                     {row.active} / {row.total}
@@ -296,26 +281,30 @@ export function PushPanel({ token, users, selectedUserId, onSent, onUnauthorized
           )}
         </div>
 
-        <div className="rounded-3xl bg-[#101824] border border-white/10 p-4 space-y-2">
-          <h3 className="text-xs font-bold text-white">Журнал отправок</h3>
+        <div className="sber-card p-4 sm:p-5 space-y-3">
+          <h3 className="text-[14.5px] font-bold text-[#101828]">Журнал отправок</h3>
           {history.length === 0 ? (
-            <p className="text-[11px] text-slate-400">Отправок ещё не было.</p>
+            <p className="text-[12.5px] text-[#526071]">Отправок пока нет</p>
           ) : (
-            history.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-xl bg-[#070B12] border border-white/10 px-3 py-2 text-[11px] space-y-0.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-white truncate">{item.title}</span>
-                  <span className="text-slate-500 font-mono">{item.at}</span>
+            <div className="rounded-[16px] border border-[#E6EAF0] overflow-hidden divide-y divide-[#EFF2F6]">
+              {history.map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-white px-3.5 py-2.5 text-[12.5px] space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#101828] truncate">{item.title}</span>
+                    <span className="text-[#667085] font-mono text-[11.5px] shrink-0">
+                      {item.at}
+                    </span>
+                  </div>
+                  <p className="text-[#526071] text-[12px]">
+                    {item.target} — доставлено {item.sent}
+                    {item.failed > 0 ? `, ошибок: ${item.failed}` : ''}
+                  </p>
                 </div>
-                <p className="text-slate-400">
-                  {item.target} · доставлено {item.sent}
-                  {item.failed > 0 ? ` · ошибок ${item.failed}` : ''}
-                </p>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       </section>

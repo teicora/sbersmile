@@ -49,6 +49,8 @@ export interface UserSummary {
   total_transactions_count: number;
   smile_share_pct: number;
   charity_rounding_enabled: boolean;
+  charity_cashback_percent?: number;
+  cashback_rate_pct?: number;
   charity_monthly_spent: Rub;
   charity_monthly_limit: Rub;
   charity_monthly_remaining: Rub;
@@ -242,6 +244,8 @@ export interface CityStat {
 
 export interface CharityOverviewResponse {
   charity_rounding_enabled: boolean;
+  charity_cashback_percent: number;
+  cashback_rate_pct: number;
   charity_monthly_spent: Rub;
   charity_monthly_limit: Rub;
   total_charity_contributed: Rub;

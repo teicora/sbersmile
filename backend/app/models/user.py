@@ -46,7 +46,8 @@ class User(Base):
     total_transactions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     coffee_smiles_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    charity_rounding_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    charity_rounding_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    charity_cashback_percent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     charity_monthly_spent: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), default=Decimal("0.00"), nullable=False
     )

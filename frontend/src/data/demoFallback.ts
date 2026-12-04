@@ -41,7 +41,9 @@ export const DEMO_DASHBOARD: DashboardResponse = {
     total_smiles_count: 25,
     total_transactions_count: 30,
     smile_share_pct: 83.3,
-    charity_rounding_enabled: true,
+    charity_rounding_enabled: false,
+    charity_cashback_percent: 0,
+    cashback_rate_pct: 5,
     charity_monthly_spent: '41',
     charity_monthly_limit: '100',
     charity_monthly_remaining: '59',
@@ -226,7 +228,9 @@ export const DEMO_TERMINALS: TerminalPoint[] = [
 ];
 
 export const DEMO_CHARITY: CharityOverviewResponse = {
-  charity_rounding_enabled: true,
+  charity_rounding_enabled: false,
+  charity_cashback_percent: 0,
+  cashback_rate_pct: 5,
   charity_monthly_spent: '41',
   charity_monthly_limit: '100',
   total_charity_contributed: '248',

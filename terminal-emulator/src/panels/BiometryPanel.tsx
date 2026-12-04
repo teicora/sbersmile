@@ -4,35 +4,31 @@ import {
   Fingerprint,
   Loader2,
   RefreshCw,
-  RotateCcw,
   ScanFace,
   ShieldOff,
   UserRoundCheck,
 } from 'lucide-react';
 import { adminApi, type AdminUser, type BiometryState } from '../api';
+import { PanelHeader } from '../components/ui/PanelHeader';
+import { BiometryStatusBadge } from '../components/ui/StatusBadge';
 
 interface Props {
   token: string | null;
   users: AdminUser[];
+  selectedUserId: number | null;
+  onSelectUser: (userId: number) => void;
   reloadUsers: () => void;
   onUnauthorized: (error: unknown) => void;
 }
 
-export const STATUS_LABEL: Record<string, string> = {
-  none: 'Не зарегистрирована',
-  pending_ebs: 'ЕБС проверяет',
-  active: 'Подтверждена ЕБС',
-  paused: 'На паузе',
-};
-
-function statusClass(status: string): string {
-  if (status === 'active') return 'bg-[#2CE651]/15 border-[#2CE651]/40 text-[#2CE651]';
-  if (status === 'pending_ebs') return 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#38BDF8]';
-  if (status === 'paused') return 'bg-amber-400/15 border-amber-400/40 text-amber-300';
-  return 'bg-white/5 border-white/15 text-slate-300';
-}
-
-export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Props) {
+export function BiometryPanel({
+  token,
+  users,
+  selectedUserId,
+  onSelectUser,
+  reloadUsers,
+  onUnauthorized,
+}: Props) {
   const [states, setStates] = useState<Record<number, BiometryState>>({});
   const [busyUser, setBusyUser] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,69 +102,56 @@ export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Pro
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-      <section className="xl:col-span-8 rounded-3xl bg-[#101824] border border-white/10 p-5 space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-[#2CE651]/15 border border-[#2CE651]/30 flex items-center justify-center text-[#2CE651]">
-            <Fingerprint className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-extrabold text-white">Эмулятор «Госуслуги Биометрия»</h2>
-            <p className="text-[11px] text-slate-400">
-              Сторона ЕБС: заявка → проверка → подтверждение. PWA подхватывает статус сам.
-            </p>
-          </div>
-        </div>
+      <section className="xl:col-span-8 sber-card p-5 space-y-4">
+        <PanelHeader
+          icon={Fingerprint}
+          title="Биометрия"
+        />
 
-        <div className="rounded-2xl bg-[#070B12] border border-white/10 px-3.5 py-3 text-[11px] text-slate-300 leading-relaxed">
-          <span className="text-white font-bold">Как это выглядит в жизни.</span> Пользователь в
-          приложении нажимает «Запросить регистрацию в ЕБС» — заявка уходит в «Госуслуги
-          Биометрия». Там он делает селфи и произносит цифры, ЕБС подтверждает запись и отдаёт
-          статус. Приложение само опрашивает статус и включает оплату улыбкой — без галочек.
-        </div>
-
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {users.map((user) => {
             const state = states[user.id];
             const status = state?.status ?? user.biometrics_status;
             const isPending = status === 'pending_ebs';
+            const isSelected = user.id === selectedUserId;
             const secondsLeft = state?.seconds_left ?? 0;
             const delay = state?.verification_delay_seconds ?? 5;
 
             return (
               <div
                 key={user.id}
-                className="rounded-2xl bg-[#070B12] border border-white/10 p-3.5 space-y-2.5"
+                onClick={() => onSelectUser(user.id)}
+                className={`rounded-[18px] p-4 space-y-3 border transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#F6FBF8] border-[#159E4C]/50'
+                    : 'bg-[#F9FAFB] border-[#E6EAF0] hover:border-[#CBD4DF]'
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-white">
+                    <p className="text-[14.5px] font-bold text-[#101828]">
                       {user.full_name}{' '}
-                      <span className="text-slate-500 font-normal">· {user.phone}</span>
+                      <span className="text-[#526071] font-normal text-[13px]">{user.phone}</span>
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      {user.city_name} · {user.luchiki_balance} Лучиков · стрик{' '}
-                      {user.streak_count}
+                    <p className="text-[12px] text-[#526071] mt-0.5 tabular-nums">
+                      {user.city_name}, {user.luchiki_balance} Лучиков, серия {user.streak_count} нед.
                     </p>
                   </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${statusClass(status)}`}
-                  >
-                    {STATUS_LABEL[status] ?? status}
-                  </span>
+                  <BiometryStatusBadge status={status} />
                 </div>
 
                 {isPending && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-[#38BDF8]">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[12px] font-semibold text-[#1D4ED8]">
                       <span className="inline-flex items-center gap-1.5">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ЕБС обрабатывает селфи и голос
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        <span>Проверка ЕБС</span>
                       </span>
                       <span className="tabular-nums">{secondsLeft} с</span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-[#DCE6F5] overflow-hidden">
                       <div
-                        className="h-full bg-[#38BDF8] transition-all"
+                        className="h-full bg-[#2563EB] transition-all"
                         style={{
                           width: `${Math.max(4, 100 - (secondsLeft / Math.max(1, delay)) * 100)}%`,
                         }}
@@ -177,17 +160,20 @@ export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Pro
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2">
+                <div
+                  className="flex flex-wrap gap-2"
+                  onClick={(event) => event.stopPropagation()}
+                >
                   <button
                     type="button"
                     disabled={busyUser !== null || !token || isPending}
                     onClick={() =>
                       void run(user.id, 'request', `${user.full_name}: подана заявка в ЕБС`)
                     }
-                    className="px-3 py-1.5 rounded-xl bg-[#38BDF8]/15 border border-[#38BDF8]/35 text-[11px] font-bold text-[#38BDF8] inline-flex items-center gap-1.5 disabled:opacity-40"
+                    className="min-h-[36px] px-3 py-1.5 rounded-[12px] bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 disabled:opacity-45 transition"
                   >
-                    <ScanFace className="w-3.5 h-3.5" />
-                    Подать заявку
+                    <ScanFace className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Подать заявку</span>
                   </button>
                   <button
                     type="button"
@@ -195,10 +181,10 @@ export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Pro
                     onClick={() =>
                       void run(user.id, 'confirm', `${user.full_name}: ЕБС подтвердил биометрию`)
                     }
-                    className="px-3 py-1.5 rounded-xl bg-[#2CE651]/15 border border-[#2CE651]/35 text-[11px] font-bold text-[#2CE651] inline-flex items-center gap-1.5 disabled:opacity-40"
+                    className="min-h-[36px] px-3 py-1.5 rounded-[12px] bg-[#EAF7EF] border border-[#C6EBD4] text-[12px] font-semibold text-[#0E6E36] hover:bg-[#DCF1E5] inline-flex items-center gap-1.5 disabled:opacity-45 transition"
                   >
-                    <BadgeCheck className="w-3.5 h-3.5" />
-                    Подтвердить в ЕБС
+                    <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Подтвердить</span>
                   </button>
                   <button
                     type="button"
@@ -206,10 +192,10 @@ export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Pro
                     onClick={() =>
                       void run(user.id, 'revoke', `${user.full_name}: согласие отозвано`)
                     }
-                    className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                    className="min-h-[36px] px-3 py-1.5 rounded-[12px] bg-white border border-[#E2E7EE] text-[12px] font-semibold text-[#526071] hover:text-[#101828] hover:border-[#CBD4DF] inline-flex items-center gap-1.5 disabled:opacity-45 transition"
                   >
-                    <ShieldOff className="w-3.5 h-3.5" />
-                    Отозвать
+                    <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Отозвать</span>
                   </button>
                 </div>
               </div>
@@ -218,62 +204,46 @@ export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Pro
         </div>
 
         {error && (
-          <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+          <p className="text-[12.5px] text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-[14px] px-3.5 py-2.5">
             {error}
           </p>
         )}
       </section>
 
       <section className="xl:col-span-4 space-y-4">
-        <div className="rounded-3xl bg-[#101824] border border-white/10 p-4 space-y-2">
+        <div className="sber-card p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold text-white">Журнал ЕБС</h3>
+            <h3 className="text-[14.5px] font-bold text-[#101828]">Журнал</h3>
             <button
               type="button"
               onClick={() => {
                 void loadStates();
                 reloadUsers();
               }}
-              className="text-[11px] text-slate-400 hover:text-white inline-flex items-center gap-1"
+              className="text-[12px] font-semibold text-[#526071] hover:text-[#101828] inline-flex items-center gap-1 transition"
             >
-              <RefreshCw className="w-3 h-3" />
-              Обновить
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Обновить</span>
             </button>
           </div>
           {log.length === 0 ? (
-            <p className="text-[11px] text-slate-400">
-              Действия оператора появятся здесь — как события в системе ЕБС.
-            </p>
+            <p className="text-[12.5px] text-[#526071]">Событий пока нет</p>
           ) : (
-            log.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-xl bg-[#070B12] border border-white/10 px-3 py-2 text-[11px] flex items-start gap-2"
-              >
-                <UserRoundCheck className="w-3.5 h-3.5 text-[#2CE651] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-slate-200">{entry.text}</p>
-                  <p className="text-slate-500 font-mono">{entry.at}</p>
+            <div className="rounded-[16px] border border-[#E6EAF0] overflow-hidden divide-y divide-[#EFF2F6]">
+              {log.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="bg-white px-3.5 py-2.5 text-[12.5px] flex items-start gap-2.5"
+                >
+                  <UserRoundCheck className="w-4 h-4 text-[#159E4C] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[#101828] font-medium">{entry.text}</p>
+                    <p className="text-[#667085] font-mono text-[11px] mt-0.5">{entry.at}</p>
+                  </div>
                 </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
-        </div>
-
-        <div className="rounded-3xl bg-[#101824] border border-white/10 p-4 space-y-2 text-[11px] text-slate-300">
-          <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-            <RotateCcw className="w-3.5 h-3.5 text-[#38BDF8]" />
-            Что происходит на стороне приложения
-          </h3>
-          <p>
-            После заявки PWA опрашивает <code>GET /users/&#123;id&#125;/biometrics</code> каждые 2
-            секунды. Как только ЕБС подтвердит запись, статус станет <code>active</code>, а шаг
-            подключения закроется автоматически.
-          </p>
-          <p>
-            Задержка проверки задаётся переменной <code>EBS_VERIFICATION_SECONDS</code> (сейчас{' '}
-            {states[users[0]?.id ?? 0]?.verification_delay_seconds ?? 5} с).
-          </p>
         </div>
       </section>
     </div>

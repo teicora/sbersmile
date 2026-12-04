@@ -524,6 +524,7 @@ export const api = {
     userId: number,
     payload: Partial<{
       charity_rounding_enabled: boolean;
+      charity_cashback_percent: number;
       selected_fund_id: number;
       pinless_limit_rub: number;
       a11y_large_font: boolean;

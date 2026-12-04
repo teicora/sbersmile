@@ -14,6 +14,7 @@ class SimulateTransactionRequest(BaseModel):
     merchant_category: str | None = Field(default=None, max_length=64)
     has_smile_terminal: bool = True
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=80)
+    pin_code: str | None = Field(default=None, min_length=4, max_length=8)
 
 class UnlockedAchievementMini(BaseModel):
 
