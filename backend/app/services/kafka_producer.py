@@ -14,6 +14,8 @@ RETRY_COOLDOWN_SECONDS = 30.0
 
 async def get_kafka_producer():
     global _producer, _retry_after
+    if not get_settings().KAFKA_BOOTSTRAP_SERVERS.strip():
+        raise ConnectionError("KAFKA_BOOTSTRAP_SERVERS не задан")
     if _producer is not None:
         return _producer
     if time.monotonic() < _retry_after:

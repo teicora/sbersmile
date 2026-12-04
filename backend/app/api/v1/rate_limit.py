@@ -1,3 +1,4 @@
+import ipaddress
 import logging
 
 from fastapi import HTTPException, Request, status
@@ -13,15 +14,39 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "rescue": (10, 60),
     "register": (10, 60),
     "analytics": (120, 60),
+    "onboarding": (10, 60),
+    "biometrics": (15, 60),
+    "family_join": (15, 60),
+    "smile_path_claim": (20, 60),
+    "push_subscribe": (20, 60),
+    "terminals": (120, 60),
 }
 
 
+def _is_trusted_proxy(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
+
+
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded[:64]
-    if request.client and request.client.host:
-        return request.client.host[:64]
+    peer = request.client.host if request.client and request.client.host else ""
+    if peer and _is_trusted_proxy(peer):
+        forwarded_raw = request.headers.get("X-Forwarded-For", "")
+        parts = [part.strip() for part in forwarded_raw.split(",") if part.strip()]
+        for candidate in reversed(parts):
+            try:
+                ip = ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            if not (ip.is_private or ip.is_loopback):
+                return str(ip)[:64]
+        if parts:
+            return parts[-1][:64]
+    if peer:
+        return peer[:64]
     return "unknown"
 
 

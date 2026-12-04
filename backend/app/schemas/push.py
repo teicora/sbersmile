@@ -9,11 +9,13 @@ from pydantic import BaseModel, Field, field_validator
 _BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home")
 
 
-def is_safe_push_endpoint(endpoint: str, *, require_dns: bool = False) -> bool:
+def is_valid_push_endpoint_syntax(endpoint: str) -> bool:
     parsed = urlparse(endpoint)
     if parsed.scheme != "https" or not parsed.hostname:
         return False
     if parsed.username or parsed.password:
+        return False
+    if parsed.port not in (None, 443):
         return False
     host = parsed.hostname.strip().lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
@@ -23,8 +25,19 @@ def is_safe_push_endpoint(endpoint: str, *, require_dns: bool = False) -> bool:
         return ip.is_global
     except ValueError:
         pass
-    if "." not in host:
+    return "." in host
+
+
+def is_safe_push_endpoint(endpoint: str, *, require_dns: bool = False) -> bool:
+    if not is_valid_push_endpoint_syntax(endpoint):
         return False
+    parsed = urlparse(endpoint)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_global
+    except ValueError:
+        pass
     try:
         infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
     except OSError:
@@ -56,7 +69,7 @@ class PushSubscribeRequest(BaseModel):
     @field_validator("endpoint")
     @classmethod
     def validate_endpoint(cls, value: str) -> str:
-        if not is_safe_push_endpoint(value, require_dns=False):
+        if not is_valid_push_endpoint_syntax(value):
             raise ValueError("Недопустимый адрес push-подписки: требуется публичный HTTPS URL")
         return value
 
@@ -76,7 +89,7 @@ class VapidKeyResponse(BaseModel):
 
 class PushSendRequest(BaseModel):
 
-    user_id: int | None = None
+    user_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
     title: str = Field(..., min_length=1, max_length=80)
     body: str = Field(..., min_length=1, max_length=240)
     url: str | None = Field(default=None, max_length=200)

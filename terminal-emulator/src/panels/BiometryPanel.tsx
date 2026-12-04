@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Fingerprint,
@@ -15,6 +15,7 @@ interface Props {
   token: string | null;
   users: AdminUser[];
   reloadUsers: () => void;
+  onUnauthorized: (error: unknown) => void;
 }
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -31,11 +32,12 @@ function statusClass(status: string): string {
   return 'bg-white/5 border-white/15 text-slate-300';
 }
 
-export function BiometryPanel({ token, users, reloadUsers }: Props) {
+export function BiometryPanel({ token, users, reloadUsers, onUnauthorized }: Props) {
   const [states, setStates] = useState<Record<number, BiometryState>>({});
   const [busyUser, setBusyUser] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [log, setLog] = useState<{ id: string; text: string; at: string }[]>([]);
+  const loadSeqRef = useRef(0);
 
   const addLog = (text: string) => {
     setLog((prev) => [
@@ -46,16 +48,19 @@ export function BiometryPanel({ token, users, reloadUsers }: Props) {
 
   const loadStates = useCallback(async () => {
     if (!token) return;
+    const seq = ++loadSeqRef.current;
     const next: Record<number, BiometryState> = {};
     for (const user of users) {
       try {
         next[user.id] = await adminApi.biometryState(token, user.id);
-      } catch {
+      } catch (err) {
+        onUnauthorized(err);
         continue;
       }
     }
+    if (seq !== loadSeqRef.current) return;
     setStates(next);
-  }, [token, users]);
+  }, [token, users, onUnauthorized]);
 
   useEffect(() => {
     void loadStates();
@@ -87,10 +92,12 @@ export function BiometryPanel({ token, users, reloadUsers }: Props) {
           : action === 'confirm'
             ? await adminApi.biometryConfirm(token, userId)
             : await adminApi.biometryRevoke(token, userId);
+      loadSeqRef.current += 1;
       setStates((prev) => ({ ...prev, [userId]: state }));
       addLog(label);
       reloadUsers();
     } catch (runError) {
+      onUnauthorized(runError);
       setError(runError instanceof Error ? runError.message : 'Операция не выполнена');
     } finally {
       setBusyUser(null);
@@ -125,7 +132,7 @@ export function BiometryPanel({ token, users, reloadUsers }: Props) {
             const status = state?.status ?? user.biometrics_status;
             const isPending = status === 'pending_ebs';
             const secondsLeft = state?.seconds_left ?? 0;
-            const delay = state?.verification_delay_seconds ?? 12;
+            const delay = state?.verification_delay_seconds ?? 5;
 
             return (
               <div
@@ -265,7 +272,7 @@ export function BiometryPanel({ token, users, reloadUsers }: Props) {
           </p>
           <p>
             Задержка проверки задаётся переменной <code>EBS_VERIFICATION_SECONDS</code> (сейчас{' '}
-            {states[users[0]?.id ?? 0]?.verification_delay_seconds ?? 12} с).
+            {states[users[0]?.id ?? 0]?.verification_delay_seconds ?? 5} с).
           </p>
         </div>
       </section>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Heart, PawPrint, Trees } from 'lucide-react';
+import { Check, Heart, PawPrint, Trees } from 'lucide-react';
 import { SberKot } from '../components/ui/SberKot';
 import { useApp } from '../context/AppContext';
 import { DEMO_CHARITY } from '../data/demoFallback';
@@ -10,12 +10,12 @@ import { formatRub, rubNumber } from '../utils/money';
 function FundIcon({ fund }: { fund: CharityFund }) {
   const key = `${fund.slug} ${fund.category} ${fund.name}`.toLowerCase();
   if (key.includes('animal') || key.includes('приют') || key.includes('живот')) {
-    return <PawPrint className="w-5 h-5 text-[#08A652]" strokeWidth={2} />;
+    return <PawPrint className="w-5 h-5 text-[#159E4C]" strokeWidth={2} aria-hidden="true" />;
   }
   if (key.includes('forest') || key.includes('eco') || key.includes('лес')) {
-    return <Trees className="w-5 h-5 text-[#08A652]" strokeWidth={2} />;
+    return <Trees className="w-5 h-5 text-[#159E4C]" strokeWidth={2} aria-hidden="true" />;
   }
-  return <Heart className="w-5 h-5 text-[#0F172A]" strokeWidth={2} />;
+  return <Heart className="w-5 h-5 text-[#E11D48]" strokeWidth={2} aria-hidden="true" />;
 }
 
 export function CharityPage() {
@@ -78,6 +78,7 @@ export function CharityPage() {
 
   const handleSelectFund = async (fundId: number) => {
     if (busyId !== null) return;
+    const prevSelectedId = data?.selected_fund_id ?? null;
     setBusyId(fundId);
     setData((prev) =>
       prev
@@ -95,6 +96,16 @@ export function CharityPage() {
     try {
       await api.selectCharityFund(fundId, userId);
       await refreshDashboard();
+    } catch {
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              selected_fund_id: prevSelectedId,
+              funds: prev.funds.map((f) => ({ ...f, is_selected: f.id === prevSelectedId })),
+            }
+          : prev,
+      );
     } finally {
       setBusyId(null);
     }
@@ -102,27 +113,25 @@ export function CharityPage() {
 
   return (
     <div className="space-y-4 pt-3">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-[20px] font-bold text-[#0F172A] tracking-tight">
+        <h1 className="text-[22px] font-bold text-[#101828] tracking-tight">
           Добро «СберВместе»
         </h1>
-        <span className="px-3 py-1 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-semibold shrink-0">
-          Мой вклад: {formatRub(data.total_charity_contributed)} ₽
+        <span className="px-3 py-1 rounded-full bg-[#EAF7EF] text-[#0E6E36] text-[12px] font-semibold shrink-0 tabular-nums">
+          Ваш вклад: {formatRub(data.total_charity_contributed)} ₽
         </span>
       </div>
 
-      {/* Rounding Hero Card */}
-      <div className="rounded-[24px] bg-white border border-[#10D876]/45 p-4 shadow-card-soft space-y-3.5">
+      <div className="sber-card p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <SberKot mood="charity" className="w-14 h-14 shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-[15px] font-bold text-[#0F172A] leading-5">
-                Доброе округление от Сбера
+              <h2 className="text-[15.5px] font-bold text-[#101828] leading-5">
+                Доброе округление
               </h2>
-              <p className="text-[12px] font-semibold text-[#067A3C] mt-0.5 leading-4">
-                0 ₽ с вас · Сбер округлит чек до 10 ₽
+              <p className="text-[12.5px] text-[#0E6E36] font-medium mt-0.5 leading-4">
+                За счёт Сбера — с вас 0 ₽ сверху
               </p>
             </div>
           </div>
@@ -130,11 +139,12 @@ export function CharityPage() {
           <button
             type="button"
             role="switch"
+            aria-label="Доброе округление от Сбера"
             aria-checked={data.charity_rounding_enabled}
             disabled={toggling}
             onClick={() => void handleToggleRounding()}
             className={`relative w-[50px] h-[30px] rounded-full transition-colors duration-150 shrink-0 ${
-              data.charity_rounding_enabled ? 'bg-[#08A652]' : 'bg-[#CBD5E1]'
+              data.charity_rounding_enabled ? 'bg-[#159E4C]' : 'bg-[#CBD5E1]'
             }`}
           >
             <span
@@ -145,32 +155,30 @@ export function CharityPage() {
           </button>
         </div>
 
-        {/* Monthly Bank Limit Box */}
-        <div className="rounded-[16px] bg-[#F4F7F9] px-3.5 py-3 space-y-2">
-          <div className="flex items-center justify-between text-[12px]">
-            <span className="text-[#475569] font-medium">Подарено банком за месяц</span>
-            <span className="font-bold text-[#067A3C]">
-              {formatRub(data.charity_monthly_spent)} ₽ / {formatRub(data.charity_monthly_limit)} ₽
+        <div className="rounded-[16px] bg-[#F6F8FA] px-3.5 py-3 space-y-2">
+          <div className="flex items-center justify-between text-[12.5px]">
+            <span className="text-[#526071] font-medium">Банк направил за месяц</span>
+            <span className="font-bold text-[#101828] tabular-nums">
+              {formatRub(data.charity_monthly_spent)} из {formatRub(data.charity_monthly_limit)} ₽
             </span>
           </div>
-          <div className="h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
+          <div className="h-2 rounded-full bg-[#E4E8EE] overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-brand transition-all duration-300"
+              className="h-full rounded-full bg-[#159E4C] transition-all duration-300"
               style={{ width: `${limitPct}%` }}
             />
           </div>
-          <p className="text-[11px] text-[#64748B] leading-4">
-            Чек 243 ₽ → с вас ровно 243 ₽ · Ваши {formatRub(data.total_charity_contributed)} ₽ ={' '}
-            {foodKg} кг корма для приюта
+          <p className="text-[12px] text-[#526071] leading-4">
+            Например, с покупки на 243 ₽ банк сам переведёт 7 ₽ в фонд. Ваш вклад уже равен
+            примерно {foodKg} кг корма для приюта.
           </p>
         </div>
       </div>
 
-      {/* Funds List */}
       <section className="space-y-2.5">
-        <h2 className="text-[15px] font-bold text-[#0F172A]">Фонд «СберВместе»</h2>
+        <h2 className="text-[16px] font-bold text-[#101828] px-0.5">Куда идут переводы</h2>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {data.funds.map((fund) => {
             const selected = fund.is_selected || fund.id === data.selected_fund_id;
             return (
@@ -180,46 +188,50 @@ export function CharityPage() {
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') void handleSelectFund(fund.id);
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void handleSelectFund(fund.id);
+                  }
                 }}
-                className={`rounded-[20px] p-4 space-y-3 cursor-pointer transition active:scale-[0.99] ${
+                className={`rounded-[20px] p-4 space-y-3 transition active:scale-[0.99] ${
                   selected
-                    ? 'bg-[#F0FDF5] border-2 border-[#08A652]'
-                    : 'sber-card hover:border-[#08A652]/35'
+                    ? 'bg-white ring-2 ring-[#159E4C] shadow-[0_4px_16px_rgba(21,158,76,0.08)]'
+                    : 'sber-card hover:bg-[#FAFBFD]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 ${
-                        selected ? 'bg-[#DCFCE7]' : 'bg-[#F4F7F9]'
+                        selected ? 'bg-[#EAF7EF]' : 'bg-[#F2F4F7]'
                       }`}
                     >
                       <FundIcon fund={fund} />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[14px] font-bold text-[#0F172A] truncate">{fund.name}</p>
-                      <p className="text-[12px] text-[#64748B] truncate mt-0.5">
-                        {formatRub(fund.total_collected_rub)} из {formatRub(fund.goal_rub)} ₽ ·{' '}
-                        {fund.supporters_count.toLocaleString('ru-RU')} чел.
+                      <p className="text-[14.5px] font-bold text-[#101828] truncate">{fund.name}</p>
+                      <p className="text-[12px] text-[#526071] truncate mt-0.5 tabular-nums">
+                        Собрано {formatRub(fund.total_collected_rub)} из {formatRub(fund.goal_rub)} ₽,{' '}
+                        {fund.supporters_count.toLocaleString('ru-RU')} участников
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold shrink-0 ${
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold shrink-0 inline-flex items-center gap-1 ${
                       selected
-                        ? 'bg-[#DCFCE7] text-[#067A3C]'
-                        : 'text-[#475569] hover:text-[#08A652]'
+                        ? 'bg-[#EAF7EF] text-[#0E6E36]'
+                        : 'bg-[#F2F4F7] text-[#344054]'
                     }`}
                   >
-                    {selected ? 'Выбран' : 'Выбрать'}
+                    {selected && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                    <span>{selected ? 'Выбран' : 'Выбрать'}</span>
                   </span>
                 </div>
 
-                <div className="h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+                <div className="h-1.5 rounded-full bg-[#ECEFF3] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-brand transition-all duration-300"
+                    className="h-full rounded-full bg-[#159E4C] transition-all duration-300"
                     style={{ width: `${Math.min(100, fund.progress_pct)}%` }}
                   />
                 </div>

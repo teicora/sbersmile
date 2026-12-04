@@ -1,19 +1,21 @@
 from datetime import datetime, timezone
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import ONBOARDING_BONUS_LUCHIKI
+from app.api.v1.rate_limit import check_rate_limit_factory
 from app.core.config import get_settings
+from app.core.constants import ONBOARDING_BONUS_LUCHIKI
 from app.core.security import user_id_from_token_or_path
 from app.db.session import get_db
 from app.models.charity import CharityFund
 from app.models.city import CityStat
 from app.models.family import FamilyGroup, FamilyMember
 from app.models.ledger import LuchikiLedger
+from app.models.notification import UserNotification
 from app.models.reward import UserReward
 from app.models.transaction import Transaction
 from app.models.user import User
@@ -21,6 +23,7 @@ from app.schemas.gamification import ProfileResponse
 from app.schemas.push import BiometricStateResponse
 from app.schemas.user import (
     ConnectionStepsPatchRequest,
+    FamilyPiggyClaimResponse,
     FamilyPiggyGoalPatchRequest,
     FamilyPiggyJoinRequest,
     FamilyPiggyMemberOut,
@@ -35,6 +38,7 @@ from app.schemas.user import (
     SmilePathFriendOut,
     SmilePathMilestoneOut,
     SmilePathOut,
+    UserNotificationOut,
     UserPreferencesOut,
     UserPreferencesPatchRequest,
     UserSummaryOut,
@@ -55,6 +59,13 @@ from app.services.ws_manager import ws_manager
 
 router = APIRouter(tags=["users"])
 
+MAX_PG_INT32 = 2_147_483_647
+
+
+def _user_id_param() -> int:
+    return Path(..., ge=1, le=MAX_PG_INT32)
+
+
 @router.get(
     "/users/demo",
     response_model=list[UserSummaryOut],
@@ -69,19 +80,21 @@ async def list_demo_users(db: AsyncSession = Depends(get_db)) -> list[UserSummar
     users = list(await db.scalars(select(User).order_by(User.id)))
     return [await build_user_summary(db, u) for u in users]
 
+
 @router.post(
     "/users/{user_id}/onboarding",
     response_model=OnboardingResponse,
     summary="Завершить онбординг (уже сдал биометрию или подключает новую)",
+    dependencies=[Depends(check_rate_limit_factory("onboarding"))],
 )
 async def complete_onboarding(
     request: Request,
-    user_id: int,
     payload: OnboardingRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> OnboardingResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
-    user = await get_user_or_404(db, user_id)
+    user = await get_user_or_404(db, user_id, for_update=True)
 
     city = await _get_city_or_400(db, payload.city_code)
     user.city_code = city.code
@@ -98,29 +111,44 @@ async def complete_onboarding(
     branch = payload.onboarding_branch or ("existing_bio" if payload.has_biometry else "new_bio")
     user.onboarding_branch = branch
 
-    if user.biometrics_status != "active" and payload.consent_biometrics:
+    if user.biometrics_status == "none" and payload.consent_biometrics:
         user.biometrics_status = "pending_ebs"
-        if user.biometrics_requested_at is None:
-            user.biometrics_requested_at = datetime.now(timezone.utc)
+        user.biometrics_requested_at = datetime.now(timezone.utc)
 
-    bonus_stmt = (
-        update(User)
-        .where(User.id == user.id, User.onboarding_completed.is_(False))
-        .values(
-            onboarding_completed=True,
-            luchiki_balance=User.luchiki_balance + ONBOARDING_BONUS_LUCHIKI,
-            total_luchiki_earned=User.total_luchiki_earned + ONBOARDING_BONUS_LUCHIKI,
+    user.onboarding_completed = True
+
+    prior_bonus = await db.scalar(
+        select(LuchikiLedger.id).where(
+            LuchikiLedger.user_id == user.id,
+            LuchikiLedger.reason == "onboarding",
         )
-        .execution_options(synchronize_session=False)
     )
-    bonus_result = await db.execute(bonus_stmt)
-    welcome_bonus = ONBOARDING_BONUS_LUCHIKI if bonus_result.rowcount else 0
-    if welcome_bonus:
-        db.add(
-            LuchikiLedger(
-                user_id=user.id, delta=welcome_bonus, reason="onboarding"
+    welcome_bonus = 0
+    if not user.onboarding_bonus_awarded and prior_bonus is None:
+        bonus_stmt = (
+            update(User)
+            .where(User.id == user.id, User.onboarding_bonus_awarded.is_(False))
+            .values(
+                onboarding_completed=True,
+                onboarding_bonus_awarded=True,
+                luchiki_balance=User.luchiki_balance + ONBOARDING_BONUS_LUCHIKI,
+                total_luchiki_earned=User.total_luchiki_earned + ONBOARDING_BONUS_LUCHIKI,
             )
+            .execution_options(synchronize_session=False)
         )
+        bonus_result = await db.execute(bonus_stmt)
+        if bonus_result.rowcount:
+            welcome_bonus = ONBOARDING_BONUS_LUCHIKI
+            db.add(
+                LuchikiLedger(
+                    user_id=user.id,
+                    delta=welcome_bonus,
+                    reason="onboarding",
+                    ref_id=user.id,
+                )
+            )
+    elif not user.onboarding_bonus_awarded and prior_bonus is not None:
+        user.onboarding_bonus_awarded = True
 
     await db.commit()
     await db.refresh(user)
@@ -130,6 +158,7 @@ async def complete_onboarding(
         welcome_luchiki_awarded=welcome_bonus,
     )
 
+
 @router.patch(
     "/users/{user_id}/connection-steps",
     response_model=UserSummaryOut,
@@ -137,8 +166,8 @@ async def complete_onboarding(
 )
 async def update_connection_steps(
     request: Request,
-    user_id: int,
     payload: ConnectionStepsPatchRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> UserSummaryOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -155,6 +184,7 @@ async def update_connection_steps(
     await db.refresh(user)
     return await build_user_summary(db, user)
 
+
 @router.patch(
     "/users/{user_id}/settings",
     response_model=UserSummaryOut,
@@ -162,8 +192,8 @@ async def update_connection_steps(
 )
 async def update_user_settings(
     request: Request,
-    user_id: int,
     payload: SettingsPatchRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> UserSummaryOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -202,6 +232,7 @@ async def update_user_settings(
     await db.refresh(user)
     return await build_user_summary(db, user)
 
+
 @router.get(
     "/users/{user_id}/biometrics",
     response_model=BiometricStateResponse,
@@ -209,7 +240,7 @@ async def update_user_settings(
 )
 async def get_biometrics_state(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -221,10 +252,11 @@ async def get_biometrics_state(
     "/users/{user_id}/biometrics/request",
     response_model=BiometricStateResponse,
     summary="Заявка в ЕБС через «Госуслуги Биометрия»",
+    dependencies=[Depends(check_rate_limit_factory("biometrics"))],
 )
 async def request_user_biometrics(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -236,10 +268,11 @@ async def request_user_biometrics(
     "/users/{user_id}/biometrics",
     response_model=UserSummaryOut,
     summary="Отозвать биометрию в «Щите безопасности»",
+    dependencies=[Depends(check_rate_limit_factory("biometrics"))],
 )
 async def revoke_biometrics(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> UserSummaryOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -248,6 +281,7 @@ async def revoke_biometrics(
     await db.refresh(user)
     return await build_user_summary(db, user)
 
+
 @router.get(
     "/profile/{user_id}",
     response_model=ProfileResponse,
@@ -255,7 +289,7 @@ async def revoke_biometrics(
 )
 async def get_profile(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> ProfileResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -287,6 +321,7 @@ async def get_profile(
         redeemed_rewards=[serialize_user_reward(item) for item in user_rewards],
     )
 
+
 async def _get_city_or_400(db: AsyncSession, city_code: str) -> CityStat:
     city = await db.scalar(select(CityStat).where(CityStat.code == city_code))
     if city is None:
@@ -297,8 +332,6 @@ async def _get_city_or_400(db: AsyncSession, city_code: str) -> CityStat:
     return city
 
 
-_USER_PREFS: dict[int, dict[str, object]] = {}
-
 _MAX_FAMILY_MEMBERS = 6
 
 _AVAILABLE_CARDS = [
@@ -307,24 +340,37 @@ _AVAILABLE_CARDS = [
     "Молодёжная МИР •• 1176",
 ]
 
-_PATH_MILESTONES: list[tuple[int, str, int]] = [
-    (10, "+100 Лучиков", 100),
-    (20, "Умная колонка", 150),
-    (30, "Суперприз сезона", 300),
+_PATH_MILESTONES: list[tuple[int, str, str]] = [
+    (5, "Кофе за улыбку", "COFFEE"),
+    (10, "Okko на 30 дней", "OKKO"),
+    (15, "Самокат −200 ₽", "SMK"),
+    (20, "Колонка SberBoom Mini 2", "BOOM"),
+    (30, "СберПрайм и 100 000 Спасибо", "PRIME"),
 ]
 
 
-async def _unique_family_invite_code(db: AsyncSession, user_id: int) -> str:
-    base = f"SMILE-FAM-{user_id:03d}"
-    exists = await db.scalar(select(FamilyGroup.id).where(FamilyGroup.invite_code == base))
-    if exists is None:
-        return base
-    for _ in range(10):
-        candidate = f"{base}-{secrets.token_hex(2).upper()}"
+def _family_prize_prefix(goal_title: str) -> str:
+    lower = goal_title.lower()
+    if any(word in lower for word in ("приют", "помощ", "добро", "фонд")):
+        return "DOBRO"
+    if any(word in lower for word in ("колонк", "sberboom", "boom")):
+        return "BOOM"
+    if "кофе" in lower:
+        return "COFFEE"
+    if "самокат" in lower:
+        return "SMK"
+    if "okko" in lower:
+        return "OKKO"
+    return "FAM"
+
+
+async def _unique_family_invite_code(db: AsyncSession) -> str:
+    for _ in range(12):
+        candidate = f"SMILE-FAM-{secrets.token_hex(4).upper()}"
         taken = await db.scalar(select(FamilyGroup.id).where(FamilyGroup.invite_code == candidate))
         if taken is None:
             return candidate
-    return f"SMILE-FAM-{secrets.token_hex(4).upper()}"
+    return f"SMILE-FAM-{secrets.token_hex(6).upper()}"
 
 
 async def _ensure_user_family(db: AsyncSession, user: User) -> tuple[FamilyGroup, FamilyMember]:
@@ -334,32 +380,39 @@ async def _ensure_user_family(db: AsyncSession, user: User) -> tuple[FamilyGroup
         if family is not None:
             return family, membership
 
-    invite_code = await _unique_family_invite_code(db, user.id)
-    try:
-        async with db.begin_nested():
-            family = FamilyGroup(
-                invite_code=invite_code,
-                goal_title="Колонка SberBoom",
-                goal_luchiki=500,
-                created_by_user_id=user.id,
-            )
-            db.add(family)
-            await db.flush()
-            membership = FamilyMember(user_id=user.id, family_id=family.id)
-            db.add(membership)
-            await db.flush()
-        await db.commit()
-        return family, membership
-    except IntegrityError:
-        await db.rollback()
-        membership = await db.get(FamilyMember, user.id)
-        assert membership is not None
-        family = await db.get(FamilyGroup, membership.family_id)
-        assert family is not None
-        return family, membership
+    for _ in range(5):
+        invite_code = await _unique_family_invite_code(db)
+        try:
+            async with db.begin_nested():
+                family = FamilyGroup(
+                    invite_code=invite_code,
+                    goal_title="Колонка SberBoom",
+                    goal_luchiki=500,
+                    created_by_user_id=user.id,
+                )
+                db.add(family)
+                await db.flush()
+                membership = FamilyMember(user_id=user.id, family_id=family.id)
+                db.add(membership)
+                await db.flush()
+            await db.commit()
+            return family, membership
+        except IntegrityError:
+            await db.rollback()
+            membership = await db.get(FamilyMember, user.id)
+            if membership is not None:
+                family = await db.get(FamilyGroup, membership.family_id)
+                if family is not None:
+                    return family, membership
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Не удалось инициализировать семейную копилку, попробуйте ещё раз",
+    )
 
 
-async def _notify_family_members(db: AsyncSession, family_id: int, exclude_user_id: int | None = None) -> None:
+async def _notify_family_members(
+    db: AsyncSession, family_id: int, exclude_user_id: int | None = None
+) -> None:
     member_ids = list(
         await db.scalars(
             select(FamilyMember.user_id).where(FamilyMember.family_id == family_id)
@@ -448,7 +501,7 @@ async def _build_family_piggy(db: AsyncSession, user: User) -> FamilyPiggyOut:
 )
 async def get_family_piggy(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> FamilyPiggyOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -463,14 +516,25 @@ async def get_family_piggy(
 )
 async def update_family_piggy_goal(
     request: Request,
-    user_id: int,
     payload: FamilyPiggyGoalPatchRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> FamilyPiggyOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
     family, _ = await _ensure_user_family(db, user)
-    family.goal_title = payload.goal_title.strip()
+    if family.created_by_user_id is not None and family.created_by_user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Изменять цель семейной копилки может только её создатель",
+        )
+    title = payload.goal_title.strip()
+    if len(title) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Название цели должно содержать минимум 2 символа",
+        )
+    family.goal_title = title
     family.goal_luchiki = payload.goal_luchiki
     await db.commit()
     await _notify_family_members(db, family.id, exclude_user_id=user.id)
@@ -486,13 +550,81 @@ async def _claimed_path_steps(db: AsyncSession, user_id: int) -> list[int]:
             )
         )
     )
-    steps: list[int] = []
+    steps: set[int] = set()
     for r in reasons:
         try:
-            steps.append(int(r.rsplit("_", 1)[-1]))
+            steps.add(int(r.rsplit("_", 1)[-1]))
         except ValueError:
             continue
-    return sorted(set(steps))
+    reward_rows = list(
+        await db.scalars(
+            select(UserReward).where(
+                UserReward.user_id == user_id,
+                UserReward.reward_type == "path_promo",
+            )
+        )
+    )
+    for row in reward_rows:
+        meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+        step_raw = meta.get("step")
+        if isinstance(step_raw, int):
+            steps.add(step_raw)
+    return sorted(steps)
+
+
+async def ensure_smile_path_rewards(db: AsyncSession, user_id: int) -> dict[int, str]:
+    reward_rows = list(
+        await db.scalars(
+            select(UserReward).where(
+                UserReward.user_id == user_id,
+                UserReward.reward_type == "path_promo",
+            )
+        )
+    )
+    promos: dict[int, str] = {}
+    for row in reward_rows:
+        meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+        step_raw = meta.get("step")
+        if isinstance(step_raw, int) and row.promo_code:
+            promos[step_raw] = row.promo_code
+
+    legacy_reasons = list(
+        await db.scalars(
+            select(LuchikiLedger.reason).where(
+                LuchikiLedger.user_id == user_id,
+                LuchikiLedger.reason.like("path_milestone_%"),
+            )
+        )
+    )
+    milestone_by_step = {step: (title, prefix) for step, title, prefix in _PATH_MILESTONES}
+    created_any = False
+    for reason in legacy_reasons:
+        try:
+            step = int(reason.rsplit("_", 1)[-1])
+        except ValueError:
+            continue
+        if step in promos or step not in milestone_by_step:
+            continue
+        title, prefix = milestone_by_step[step]
+        code = f"{prefix}-{secrets.token_hex(3).upper()}"
+        db.add(
+            UserReward(
+                user_id=user_id,
+                reward_id=None,
+                title=title,
+                reward_type="path_promo",
+                cost_luchiki=0,
+                promo_code=code,
+                status="active",
+                metadata_json={"step": step},
+            )
+        )
+        promos[step] = code
+        created_any = True
+
+    if created_any:
+        await db.commit()
+    return promos
 
 
 @router.get(
@@ -502,40 +634,55 @@ async def _claimed_path_steps(db: AsyncSession, user_id: int) -> list[int]:
 )
 async def get_smile_path(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> SmilePathOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
 
     current_step = min(30, max(1, user.total_smiles_count or user.streak_count or 1))
+    promos = await ensure_smile_path_rewards(db, user.id)
     claimed = await _claimed_path_steps(db, user.id)
 
     milestones = [
         SmilePathMilestoneOut(
             step=step,
             title=title,
-            reward_luchiki=reward,
+            reward_luchiki=0,
+            promo_code=promos.get(step),
             reached=current_step >= step,
             claimed=step in claimed,
         )
-        for step, title, reward in _PATH_MILESTONES
+        for step, title, _prefix in _PATH_MILESTONES
     ]
 
     next_m = next((m for m in milestones if not m.reached), milestones[-1])
     steps_to_next = max(0, next_m.step - current_step)
 
-    peer = await db.scalar(
-        select(User)
-        .where(User.id != user.id, User.city_code == user.city_code)
-        .order_by(desc(User.total_smiles_count), User.id)
-        .limit(1)
-    )
+    membership = await db.get(FamilyMember, user.id)
+    family_peers: list[User] = []
+    if membership is not None:
+        family_peers = list(
+            (
+                await db.execute(
+                    select(User)
+                    .join(FamilyMember, FamilyMember.user_id == User.id)
+                    .where(
+                        FamilyMember.family_id == membership.family_id,
+                        User.id != user.id,
+                    )
+                    .order_by(desc(User.total_smiles_count), desc(User.streak_count), User.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
     friends = [
         SmilePathFriendOut(
-            name=(peer.full_name or "Никита").split()[0] if peer else "Никита",
-            step=min(30, max(2, (peer.total_smiles_count if peer else 7))),
+            name=(peer.full_name or f"Участник #{peer.id}").split()[0],
+            step=min(30, max(1, peer.total_smiles_count or peer.streak_count or 1)),
         )
+        for peer in family_peers
     ]
 
     return SmilePathOut(
@@ -554,11 +701,12 @@ async def get_smile_path(
     "/users/{user_id}/smile-path/claim",
     response_model=SmilePathClaimResponse,
     summary="Забрать награду за пройденный чекпоинт Новогоднего пути улыбки",
+    dependencies=[Depends(check_rate_limit_factory("smile_path_claim"))],
 )
 async def claim_smile_path_milestone(
     request: Request,
-    user_id: int,
     payload: SmilePathClaimRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> SmilePathClaimResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -570,7 +718,7 @@ async def claim_smile_path_milestone(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Чекпоинт пути не найден",
         )
-    step, _title, reward_luchiki = milestone
+    step, title, prefix = milestone
     current_step = min(30, max(1, user.total_smiles_count or user.streak_count or 1))
     if current_step < step:
         raise HTTPException(
@@ -578,6 +726,7 @@ async def claim_smile_path_milestone(
             detail=f"До этой награды осталось {step - current_step} шагов",
         )
 
+    await ensure_smile_path_rewards(db, user.id)
     claimed = await _claimed_path_steps(db, user.id)
     if step in claimed:
         raise HTTPException(
@@ -585,23 +734,134 @@ async def claim_smile_path_milestone(
             detail="Награда за этот чекпоинт уже получена",
         )
 
-    user.luchiki_balance += reward_luchiki
-    user.total_luchiki_earned += reward_luchiki
-    db.add(
-        LuchikiLedger(
-            user_id=user.id,
-            delta=reward_luchiki,
-            reason=f"path_milestone_{step}",
-        )
+    promo_code = f"{prefix}-{secrets.token_hex(3).upper()}"
+    user_reward = UserReward(
+        user_id=user.id,
+        reward_id=None,
+        title=title,
+        reward_type="path_promo",
+        cost_luchiki=0,
+        promo_code=promo_code,
+        status="active",
+        metadata_json={"step": step},
     )
+    db.add(user_reward)
     await db.commit()
     await db.refresh(user)
+    await db.refresh(user_reward)
 
     return SmilePathClaimResponse(
         step=step,
-        reward_luchiki=reward_luchiki,
+        title=title,
+        promo_code=promo_code,
+        user_reward_id=user_reward.id,
+        reward_luchiki=0,
         luchiki_balance=user.luchiki_balance,
         claimed_steps=sorted(claimed + [step]),
+    )
+
+
+@router.post(
+    "/users/{user_id}/family-piggy/claim",
+    response_model=FamilyPiggyClaimResponse,
+    summary="Забрать общий приз семейной копилки, когда цель достигнута",
+    dependencies=[Depends(check_rate_limit_factory("redeem"))],
+)
+async def claim_family_piggy_prize(
+    request: Request,
+    user_id: int = _user_id_param(),
+    db: AsyncSession = Depends(get_db),
+) -> FamilyPiggyClaimResponse:
+    user_id = await user_id_from_token_or_path(db, request, user_id)
+    user = await get_user_or_404(db, user_id)
+    family, _ = await _ensure_user_family(db, user)
+
+    group_stmt = select(FamilyGroup).where(FamilyGroup.id == family.id)
+    if db.get_bind().dialect.name == "postgresql":
+        group_stmt = group_stmt.with_for_update()
+    locked_family = (await db.execute(group_stmt)).scalar_one()
+
+    member_ids = sorted(
+        set(
+            await db.scalars(
+                select(FamilyMember.user_id).where(FamilyMember.family_id == locked_family.id)
+            )
+        )
+    )
+    users_stmt = select(User).where(User.id.in_(member_ids)).order_by(User.id)
+    if db.get_bind().dialect.name == "postgresql":
+        users_stmt = users_stmt.with_for_update()
+    members = list((await db.scalars(users_stmt)).all())
+
+    goal = locked_family.goal_luchiki
+    total_available = sum(max(0, m.luchiki_balance) for m in members)
+    if total_available < goal:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Недостаточно Лучиков в копилке: нужно {goal}, сейчас {total_available}",
+        )
+
+    shares: dict[int, int] = {}
+    allocated = 0
+    for member in members:
+        bal = max(0, member.luchiki_balance)
+        share = min(bal, (goal * bal) // total_available)
+        shares[member.id] = share
+        allocated += share
+
+    remainder = goal - allocated
+    if remainder > 0:
+        for member in sorted(members, key=lambda m: (m.luchiki_balance - shares[m.id], m.id == user.id), reverse=True):
+            spare = max(0, member.luchiki_balance) - shares[member.id]
+            if spare <= 0:
+                continue
+            take = min(spare, remainder)
+            shares[member.id] += take
+            remainder -= take
+            if remainder == 0:
+                break
+
+    promo_code = f"{_family_prize_prefix(locked_family.goal_title)}-{secrets.token_hex(3).upper()}"
+    caller_reward: UserReward | None = None
+    for member in members:
+        spent = shares.get(member.id, 0)
+        member.luchiki_balance -= spent
+        reward_row = UserReward(
+            user_id=member.id,
+            reward_id=None,
+            title=locked_family.goal_title,
+            reward_type="family_prize",
+            cost_luchiki=spent,
+            promo_code=promo_code,
+            status="active",
+            metadata_json={"family_id": locked_family.id, "goal_luchiki": goal},
+        )
+        db.add(reward_row)
+        await db.flush()
+        if spent > 0:
+            db.add(
+                LuchikiLedger(
+                    user_id=member.id,
+                    delta=-spent,
+                    reason="family_piggy_claim",
+                    ref_id=reward_row.id,
+                )
+            )
+        if member.id == user.id:
+            caller_reward = reward_row
+
+    await db.commit()
+    await db.refresh(user)
+    assert caller_reward is not None
+    await _notify_family_members(db, locked_family.id, exclude_user_id=user.id)
+    piggy = await _build_family_piggy(db, user)
+    return FamilyPiggyClaimResponse(
+        user_reward_id=caller_reward.id,
+        title=locked_family.goal_title,
+        promo_code=promo_code,
+        luchiki_spent=goal,
+        your_luchiki_spent=shares.get(user.id, 0),
+        piggy=piggy,
     )
 
 
@@ -609,11 +869,12 @@ async def claim_smile_path_milestone(
     "/users/{user_id}/family-piggy/join",
     response_model=FamilyPiggyOut,
     summary="Присоединиться к семейной копилке по коду приглашения",
+    dependencies=[Depends(check_rate_limit_factory("family_join"))],
 )
 async def join_family_piggy(
     request: Request,
-    user_id: int,
     payload: FamilyPiggyJoinRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> FamilyPiggyOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -624,19 +885,12 @@ async def join_family_piggy(
     if not code.startswith("SMILE-FAM-"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Неверный формат кода (ожидается SMILE-FAM-001)",
+            detail="Неверный формат кода приглашения (ожидается SMILE-FAM-...)",
         )
 
     target_family = await db.scalar(
         select(FamilyGroup).where(FamilyGroup.invite_code == code)
     )
-    if target_family is None:
-        raw_suffix = code.removeprefix("SMILE-FAM-")
-        if raw_suffix.isdigit():
-            peer = await db.get(User, int(raw_suffix))
-            if peer is not None:
-                target_family, _ = await _ensure_user_family(db, peer)
-
     if target_family is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -647,6 +901,17 @@ async def join_family_piggy(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Вы уже состоите в этой семейной копилке",
+        )
+
+    lock_ids = sorted({current_family.id, target_family.id})
+    lock_stmt = select(FamilyGroup).where(FamilyGroup.id.in_(lock_ids)).order_by(FamilyGroup.id)
+    if db.get_bind().dialect.name == "postgresql":
+        lock_stmt = lock_stmt.with_for_update()
+    locked_groups = {g.id: g for g in (await db.scalars(lock_stmt)).all()}
+    if target_family.id not in locked_groups:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Семейная копилка с таким кодом не найдена",
         )
 
     target_count = await db.scalar(
@@ -686,7 +951,7 @@ async def join_family_piggy(
 )
 async def leave_family_piggy(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> FamilyPiggyOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -702,19 +967,30 @@ async def leave_family_piggy(
         return await _build_family_piggy(db, user)
 
     old_family_id = current_family.id
-    new_code = await _unique_family_invite_code(db, user.id)
-    personal_family = FamilyGroup(
-        invite_code=new_code,
-        goal_title="Колонка SberBoom",
-        goal_luchiki=500,
-        created_by_user_id=user.id,
+    for _ in range(5):
+        new_code = await _unique_family_invite_code(db)
+        try:
+            async with db.begin_nested():
+                personal_family = FamilyGroup(
+                    invite_code=new_code,
+                    goal_title="Колонка SberBoom",
+                    goal_luchiki=500,
+                    created_by_user_id=user.id,
+                )
+                db.add(personal_family)
+                await db.flush()
+                current_membership.family_id = personal_family.id
+                await db.flush()
+            await db.commit()
+            await _notify_family_members(db, old_family_id, exclude_user_id=user.id)
+            return await _build_family_piggy(db, user)
+        except IntegrityError:
+            continue
+    await db.rollback()
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Не удалось создать личную копилку, попробуйте ещё раз",
     )
-    db.add(personal_family)
-    await db.flush()
-    current_membership.family_id = personal_family.id
-    await db.commit()
-    await _notify_family_members(db, old_family_id, exclude_user_id=user.id)
-    return await _build_family_piggy(db, user)
 
 
 @router.get(
@@ -724,15 +1000,14 @@ async def leave_family_piggy(
 )
 async def get_user_preferences(
     request: Request,
-    user_id: int,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> UserPreferencesOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
-    await get_user_or_404(db, user_id)
-    prefs = _USER_PREFS.get(user_id, {})
+    user = await get_user_or_404(db, user_id)
     return UserPreferencesOut(
-        streak_reminder_sunday=bool(prefs.get("streak_reminder_sunday", True)),
-        selected_card_mask=str(prefs.get("selected_card_mask", _AVAILABLE_CARDS[0])),
+        streak_reminder_sunday=bool(user.streak_reminder_sunday),
+        selected_card_mask=user.selected_card_mask,
         available_cards=list(_AVAILABLE_CARDS),
     )
 
@@ -744,25 +1019,26 @@ async def get_user_preferences(
 )
 async def update_user_preferences(
     request: Request,
-    user_id: int,
     payload: UserPreferencesPatchRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> UserPreferencesOut:
     user_id = await user_id_from_token_or_path(db, request, user_id)
-    await get_user_or_404(db, user_id)
-    prefs = _USER_PREFS.setdefault(user_id, {})
+    user = await get_user_or_404(db, user_id)
     if payload.streak_reminder_sunday is not None:
-        prefs["streak_reminder_sunday"] = payload.streak_reminder_sunday
+        user.streak_reminder_sunday = payload.streak_reminder_sunday
     if payload.selected_card_mask is not None:
         if payload.selected_card_mask not in _AVAILABLE_CARDS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Карта не найдена среди привязанных",
             )
-        prefs["selected_card_mask"] = payload.selected_card_mask
+        user.selected_card_mask = payload.selected_card_mask
+    await db.commit()
+    await db.refresh(user)
     return UserPreferencesOut(
-        streak_reminder_sunday=bool(prefs.get("streak_reminder_sunday", True)),
-        selected_card_mask=str(prefs.get("selected_card_mask", _AVAILABLE_CARDS[0])),
+        streak_reminder_sunday=bool(user.streak_reminder_sunday),
+        selected_card_mask=user.selected_card_mask,
         available_cards=list(_AVAILABLE_CARDS),
     )
 
@@ -774,8 +1050,8 @@ async def update_user_preferences(
 )
 async def create_parent_consent_request(
     request: Request,
-    user_id: int,
     payload: ParentConsentRequest,
+    user_id: int = _user_id_param(),
     db: AsyncSession = Depends(get_db),
 ) -> ParentConsentResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
@@ -787,3 +1063,36 @@ async def create_parent_consent_request(
         status="sent",
         consent_link=f"https://online.sberbank.ru/smile/parent-consent/{req_id}",
     )
+
+
+@router.get(
+    "/users/{user_id}/notifications",
+    response_model=list[UserNotificationOut],
+    summary="Последние push-уведомления пользователя",
+)
+async def list_user_notifications(
+    request: Request,
+    user_id: int = _user_id_param(),
+    db: AsyncSession = Depends(get_db),
+) -> list[UserNotificationOut]:
+    user_id = await user_id_from_token_or_path(db, request, user_id)
+    await get_user_or_404(db, user_id)
+    rows = list(
+        await db.scalars(
+            select(UserNotification)
+            .where(UserNotification.user_id == user_id)
+            .order_by(desc(UserNotification.created_at), desc(UserNotification.id))
+            .limit(30)
+        )
+    )
+    return [
+        UserNotificationOut(
+            id=row.id,
+            kind=row.kind,
+            title=row.title,
+            body=row.body,
+            url=row.url,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]

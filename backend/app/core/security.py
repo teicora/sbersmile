@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.constants import MOSCOW_TZ
 from app.db.session import get_db
 from app.models.user import User
 from app.services.gamification import get_user_or_404
@@ -52,14 +53,19 @@ def _validate_keycloak_claims(claims: dict) -> None:
             detail="Токен выдан неизвестному клиенту",
         )
     iss = claims.get("iss")
+    if not isinstance(iss, str) or not iss.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Некорректный издатель токена",
+        )
     if settings.KEYCLOAK_ISSUER:
         expected_iss = settings.KEYCLOAK_ISSUER.rstrip("/")
-        if not isinstance(iss, str) or iss.rstrip("/") != expected_iss:
+        if iss.rstrip("/") != expected_iss:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Некорректный издатель токена",
             )
-    elif isinstance(iss, str) and iss:
+    else:
         expected_suffix = f"/realms/{settings.KEYCLOAK_REALM}"
         if not iss.rstrip("/").endswith(expected_suffix):
             raise HTTPException(
@@ -245,46 +251,75 @@ async def resolve_user_id(db: AsyncSession, claims: dict) -> int | None:
     sub = claims.get("sub")
     if isinstance(sub, str) and sub.isdigit() and int(sub) > 0:
         return int(sub)
+    if isinstance(sub, str) and sub:
+        by_sub = await db.scalar(select(User.id).where(User.keycloak_sub == sub[:64]))
+        if by_sub is not None:
+            return int(by_sub)
     username = claims.get("preferred_username")
     if isinstance(username, str) and username:
-        user_id = await db.scalar(select(User.id).where(User.phone == username))
+        user_id = await db.scalar(select(User.id).where(User.phone == username[:20]))
         if user_id is not None:
             return int(user_id)
     return None
 
 
 async def resolve_or_provision_user(db: AsyncSession, claims: dict) -> User:
+    sub_raw = claims.get("sub")
+    keycloak_sub = sub_raw[:64] if isinstance(sub_raw, str) and sub_raw and not sub_raw.isdigit() else None
+
     user_id = await resolve_user_id(db, claims)
     if user_id is not None:
         user = await db.get(User, user_id)
         if user is not None:
+            if keycloak_sub and user.keycloak_sub is None:
+                user.keycloak_sub = keycloak_sub
+                try:
+                    await db.commit()
+                except IntegrityError:
+                    await db.rollback()
             return user
 
-    username = claims.get("preferred_username") or claims.get("sub") or ""
-    existing = await db.scalar(select(User).where(User.phone == username))
+    raw_username = str(claims.get("preferred_username") or claims.get("sub") or "").strip()
+    phone_key = raw_username[:20]
+    if keycloak_sub:
+        existing = await db.scalar(select(User).where(User.keycloak_sub == keycloak_sub))
+        if existing is not None:
+            return existing
+    existing = await db.scalar(select(User).where(User.phone == phone_key))
     if existing is not None:
+        if keycloak_sub and existing.keycloak_sub is None:
+            existing.keycloak_sub = keycloak_sub
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
         return existing
 
     full_name = " ".join(
         part
         for part in (claims.get("given_name"), claims.get("family_name"))
         if isinstance(part, str) and part
-    ) or username
+    ) or raw_username
 
     user = User(
-        phone=username[:20],
+        phone=phone_key,
+        keycloak_sub=keycloak_sub,
         full_name=full_name[:120],
         avatar_initials=(full_name[:1] or "Н").upper(),
         city_code="yakutsk",
         biometrics_status="none",
-        charity_monthly_period=datetime.now(timezone.utc).strftime("%Y-%m"),
+        charity_monthly_period=datetime.now(MOSCOW_TZ).strftime("%Y-%m"),
     )
     db.add(user)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        existing = await db.scalar(select(User).where(User.phone == username))
+        if keycloak_sub:
+            existing = await db.scalar(select(User).where(User.keycloak_sub == keycloak_sub))
+            if existing is not None:
+                return existing
+        existing = await db.scalar(select(User).where(User.phone == phone_key))
         if existing is None:
             raise
         return existing

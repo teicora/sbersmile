@@ -81,6 +81,43 @@ export class AdminApiError extends Error {
   }
 }
 
+export function formatAdminDetail(raw: unknown, status: number): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    const messages = raw
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item && typeof item.msg === 'string') {
+          return item.msg;
+        }
+        return null;
+      })
+      .filter((msg): msg is string => Boolean(msg));
+    if (messages.length > 0) return messages.join('; ');
+  }
+  return `Ошибка ${status}`;
+}
+
+export function generateIdempotencyKey(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+  } catch {
+  }
+  return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function request<T>(
   path: string,
   options: { token?: string | null; method?: string; body?: unknown } = {},
@@ -98,8 +135,8 @@ async function request<T>(
   if (!response.ok) {
     let detail = `Ошибка ${response.status}`;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      const body = (await response.json()) as { detail?: unknown };
+      detail = formatAdminDetail(body?.detail, response.status);
     } catch {
       detail = response.statusText || detail;
     }
@@ -168,7 +205,21 @@ export const adminApi = {
         },
         body: JSON.stringify(payload),
       });
-      const data = (await response.json()) as SimulateResponse & { detail?: string };
+      let data: SimulateResponse & { detail?: string };
+      try {
+        const raw = (await response.json()) as SimulateResponse & { detail?: unknown };
+        data = {
+          ...raw,
+          detail:
+            raw && 'detail' in raw && raw.detail !== undefined
+              ? formatAdminDetail(raw.detail, response.status)
+              : undefined,
+        };
+      } catch {
+        data = {
+          detail: response.statusText || `Ошибка сервера (${response.status})`,
+        } as SimulateResponse & { detail?: string };
+      }
       return { status: response.status, data };
     })();
   },

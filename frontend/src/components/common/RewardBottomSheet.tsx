@@ -11,15 +11,19 @@ import { SberButton } from '../ui/SberButton';
 import { SberKot } from '../ui/SberKot';
 
 export function RewardBottomSheet() {
-  const { activePayment, dismissPaymentSheet, rescueUserStreak } = useApp();
+  const { activePayment, dashboard, dismissPaymentSheet, rescueUserStreak } = useApp();
   const navigate = useNavigate();
   const [busyAction, setBusyAction] = useState<'use_freeze' | 'pay_luchiki' | 'reset' | null>(null);
+  const [rescueError, setRescueError] = useState<string | null>(null);
 
   const isSuccess = activePayment?.method === 'smile';
   const isRisk = activePayment?.method === 'card' && activePayment?.has_smile_terminal;
-  const hasStreakToRescue = (activePayment?.streak_before ?? 0) > 0;
+  const canRescue = Boolean(!isSuccess && activePayment?.streak_at_risk);
+  const currentPathStep = Math.min(30, Math.max(1, dashboard?.user.total_smiles_count ?? activePayment?.streak_after ?? 1));
+  const prevPathStep = Math.max(0, currentPathStep - 1);
 
   useEffect(() => {
+    setRescueError(null);
     if (!activePayment) return;
     if (isSuccess) {
       playCoinSound();
@@ -41,8 +45,11 @@ export function RewardBottomSheet() {
   const handleRescue = async (action: 'use_freeze' | 'pay_luchiki' | 'reset') => {
     if (busyAction) return;
     setBusyAction(action);
+    setRescueError(null);
     try {
       await rescueUserStreak(action);
+    } catch (err) {
+      setRescueError(err instanceof Error ? err.message : 'Не удалось обновить стрик');
     } finally {
       setBusyAction(null);
     }
@@ -72,7 +79,6 @@ export function RewardBottomSheet() {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-[430px] min-h-[78dvh] max-h-[90dvh] rounded-t-[30px] bg-white px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col justify-between overflow-y-auto shadow-floating"
           >
-            {/* Top Drag Handle + Body */}
             <div className="space-y-4">
               <div className="w-10 h-1 rounded-full bg-[#E2E8F0] mx-auto" />
 
@@ -91,11 +97,10 @@ export function RewardBottomSheet() {
                       Оплата улыбкой прошла!
                     </h2>
                     <p className="text-[14px] text-[#64748B]">
-                      {activePayment.merchant_name} • {activePayment.amount} ₽
+                      {activePayment.merchant_name} • {formatRub(activePayment.amount)} ₽
                     </p>
                   </div>
 
-                  {/* Gold +Luchiki Highlight */}
                   <div className="rounded-[20px] bg-[#FEF9E7] px-4 py-4 text-center space-y-1">
                     <p className="text-[28px] font-bold text-[#B45309] leading-8">
                       +{activePayment.luchiki_earned} Лучиков
@@ -109,7 +114,6 @@ export function RewardBottomSheet() {
                     </p>
                   </div>
 
-                  {/* Positive Gold Streak + Green Charity Row */}
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="rounded-[16px] bg-[#FEF9E7] px-3 py-3 text-center">
                       <p className="text-[13px] font-bold text-[#B45309]">
@@ -130,16 +134,13 @@ export function RewardBottomSheet() {
                     </div>
                   </div>
 
-                  {/* Path Progress Pill */}
                   <div className="rounded-[14px] bg-gradient-mint-ice px-3.5 py-2.5 flex items-center justify-between text-[#0A2E1A]">
                     <span className="text-[12px] font-bold">
-                      Новогодний путь улыбки: шаг {activePayment.streak_before} →{' '}
-                      {activePayment.streak_after}
+                      Новогодний путь улыбки: шаг {prevPathStep} → {currentPathStep}
                     </span>
                     <span className="text-[12px] font-bold text-[#067A3C] shrink-0">+1 шаг</span>
                   </div>
 
-                  {/* Unlocked Achievement */}
                   {activePayment.unlocked_achievements.length > 0 && (
                     <div className="rounded-[16px] bg-[#E6F9EE] px-4 py-3 flex items-center gap-3">
                       <Trophy className="w-6 h-6 text-[#FFB800] shrink-0" />
@@ -155,19 +156,20 @@ export function RewardBottomSheet() {
                     </div>
                   )}
                 </>
-              ) : (
+              ) : isRisk || canRescue ? (
                 <>
-                  {/* Streak Rescue Body */}
                   <div className="text-center space-y-1.5 pt-2">
                     <SberKot mood="facepalm" className="w-[100px] h-[100px] mx-auto" />
                     <h2 className="text-[22px] font-bold text-[#0F172A] tracking-tight">
-                      {hasStreakToRescue
-                        ? `Стрик ${activePayment.streak_before} ${pluralRu(activePayment.streak_before, ['неделя', 'недели', 'недель'])} под угрозой!`
+                      {canRescue
+                        ? activePayment.streak_before > 0
+                          ? `Стрик ${activePayment.streak_before} ${pluralRu(activePayment.streak_before, ['неделя', 'недели', 'недель'])} под угрозой!`
+                          : 'Серия улыбок под угрозой!'
                         : 'Вы упустили Лучики на кассе!'}
                     </h2>
                     <p className="text-[14px] text-[#64748B] leading-5">
                       В «{activePayment.merchant_name}» был терминал оплаты улыбкой, но вы оплатили
-                      картой (−{activePayment.amount} ₽).
+                      картой (−{formatRub(activePayment.amount)} ₽).
                     </p>
                   </div>
 
@@ -184,7 +186,7 @@ export function RewardBottomSheet() {
                     </p>
                   </div>
 
-                  {hasStreakToRescue && (
+                  {canRescue && (
                     <div className="rounded-[16px] bg-[#E8F4FD] px-4 py-3 flex items-center justify-between text-[#0369A1]">
                       <span className="text-[13px] font-medium">Без спасения множитель упадёт</span>
                       <span className="text-[13px] font-bold">
@@ -193,11 +195,24 @@ export function RewardBottomSheet() {
                     </div>
                   )}
                 </>
+              ) : (
+                <div className="text-center space-y-2 pt-4">
+                  <SberKot mood="cozy" className="w-[100px] h-[100px] mx-auto" />
+                  <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">
+                    Оплата картой
+                  </h2>
+                  <p className="text-[14px] text-[#64748B] leading-5">
+                    {activePayment.merchant_name} • −{formatRub(activePayment.amount)} ₽. На этой
+                    кассе пока нет биотерминала — серия улыбок в безопасности.
+                  </p>
+                </div>
               )}
             </div>
 
-            {/* Bottom-Anchored Actions (matching Figma!) */}
             <div className="space-y-2.5 pt-6">
+              {rescueError && (
+                <p className="text-center text-[12px] font-medium text-[#DC2626]">{rescueError}</p>
+              )}
               {isSuccess ? (
                 <>
                   <SberButton onClick={dismissPaymentSheet}>Отлично! Продолжить</SberButton>
@@ -211,7 +226,7 @@ export function RewardBottomSheet() {
                     Открыть «Лучики» ({activePayment.luchiki_balance})
                   </SberButton>
                 </>
-              ) : hasStreakToRescue ? (
+              ) : canRescue ? (
                 <>
                   <p className="text-center text-[14px] font-bold text-[#0F172A] pb-0.5">
                     Спасите серию одним нажатием:
@@ -243,7 +258,7 @@ export function RewardBottomSheet() {
                   </button>
                 </>
               ) : (
-                <SberButton onClick={dismissPaymentSheet}>В следующий раз улыбнусь!</SberButton>
+                <SberButton onClick={dismissPaymentSheet}>Понятно</SberButton>
               )}
             </div>
           </motion.div>

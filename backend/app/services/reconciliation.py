@@ -76,16 +76,17 @@ async def _expected_aggregates(session) -> dict:
     charity_boosts = list(
         (await session.execute(
             select(UserReward, Reward.charity_amount_rub, User.city_code)
-            .join(Reward, Reward.id == UserReward.reward_id)
+            .outerjoin(Reward, Reward.id == UserReward.reward_id)
             .join(User, User.id == UserReward.user_id)
-            .where(Reward.reward_type == "charity_boost")
+            .where(UserReward.reward_type == "charity_boost")
         )).all()
     )
     boost_by_fund: dict[int, Decimal] = {}
     boost_by_city: dict[str, Decimal] = {}
     for reward_row, charity_amount, fallback_city_code in charity_boosts:
         metadata = reward_row.metadata_json or {}
-        amount = Decimal(charity_amount)
+        raw_amount = charity_amount if charity_amount is not None else metadata.get("charity_amount_rub", "0")
+        amount = Decimal(str(raw_amount))
         fund_id = metadata.get("fund_id")
         if isinstance(fund_id, int):
             boost_by_fund[fund_id] = boost_by_fund.get(fund_id, Decimal("0")) + amount
@@ -181,7 +182,12 @@ async def repair_aggregates() -> list[str]:
             wanted_smiles = expected["smiles"].get(city.code, 0)
             wanted_charity = expected["city_charity"].get(city.code, Decimal("0"))
             if city.total_smiles != wanted_smiles:
+                delta_smiles = wanted_smiles - city.total_smiles
                 city.total_smiles = wanted_smiles
+                city.smiles_per_1000 = max(
+                    Decimal("0.00"),
+                    Decimal(city.smiles_per_1000) + Decimal("0.10") * delta_smiles,
+                )
                 fixed.append(f"город {city.code}: total_smiles -> {wanted_smiles}")
             if Decimal(city.total_charity_rub) != wanted_charity:
                 city.total_charity_rub = wanted_charity

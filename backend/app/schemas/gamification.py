@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.transaction import TransactionOut
 from app.schemas.money import Rub
@@ -40,8 +40,8 @@ class RewardsListResponse(BaseModel):
 
 class RedeemRewardRequest(BaseModel):
 
-    user_id: int = 1
-    reward_id: int
+    user_id: int = Field(default=1, ge=1, le=2_147_483_647)
+    reward_id: int = Field(..., ge=1, le=2_147_483_647)
 
 class RedeemRewardResponse(BaseModel):
 
@@ -57,7 +57,7 @@ class RedeemRewardResponse(BaseModel):
 
 class StreakRescueRequest(BaseModel):
 
-    user_id: int = 1
+    user_id: int = Field(default=1, ge=1, le=2_147_483_647)
     action: Literal["use_freeze", "pay_luchiki", "reset"] = "use_freeze"
 
 class StreakRescueResponse(BaseModel):

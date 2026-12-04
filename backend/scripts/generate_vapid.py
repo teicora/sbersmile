@@ -1,22 +1,51 @@
 from __future__ import annotations
 
-import base64
+import argparse
+import logging
+import os
+from pathlib import Path
+import sys
 
-from cryptography.hazmat.primitives.asymmetric import ec
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.core.vapid import ensure_vapid_keys_file, generate_vapid_keypair
+
+logger = logging.getLogger("sbersmile.vapid")
 
 
-def _b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ensure", nargs="?", const="", default=None)
+    args = parser.parse_args(argv)
 
+    if args.ensure is None:
+        public_key, private_key = generate_vapid_keypair()
+        print("VAPID_PUBLIC_KEY=" + public_key)
+        print("VAPID_PRIVATE_KEY=" + private_key)
+        return 0
 
-def main() -> None:
-    private_key = ec.generate_private_key(ec.SECP256R1())
-    private_value = private_key.private_numbers().private_value
-    public_point = private_key.public_key().public_numbers()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-    print("VAPID_PUBLIC_KEY=" + _b64(b"\x04" + public_point.x.to_bytes(32, "big") + public_point.y.to_bytes(32, "big")))
-    print("VAPID_PRIVATE_KEY=" + _b64(private_value.to_bytes(32, "big")))
+    env_public = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+    env_private = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    if env_public and env_private:
+        logger.info("VAPID-ключи уже заданы через переменные окружения.")
+        return 0
+
+    target = args.ensure or os.environ.get("VAPID_KEYS_FILE", "").strip()
+    if not target:
+        logger.error("Не указан путь для сохранения VAPID-ключей (аргумент --ensure или VAPID_KEYS_FILE).")
+        return 1
+
+    _, created = ensure_vapid_keys_file(target)
+    if created:
+        logger.info("Сгенерированы новые VAPID-ключи и сохранены в %s.", target)
+    else:
+        logger.info("Используются существующие VAPID-ключи из %s.", target)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

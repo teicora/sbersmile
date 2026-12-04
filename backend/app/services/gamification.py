@@ -163,7 +163,7 @@ async def _resolve_charity_targets(
     session: AsyncSession, user: User
 ) -> tuple[CharityFund | None, CityStat | None]:
     fund = await session.get(CharityFund, user.selected_fund_id) if user.selected_fund_id else None
-    if fund is None:
+    if fund is None or not fund.is_active:
         fund = await session.scalar(
             select(CharityFund).where(CharityFund.is_active.is_(True)).order_by(CharityFund.id)
         )
@@ -270,7 +270,7 @@ async def evaluate_achievements(session: AsyncSession, user: User) -> list[Unloc
     coffee_smiles = user.coffee_smiles_count
     progress_map: dict[str, int] = {
         "first_smile": min(1, user.total_smiles_count),
-        "frost_smile": min(1, user.total_smiles_count),
+        "frost_smile": user.total_smiles_count,
         "streak_5": max(_effective_streak(user, datetime.now(MOSCOW_TZ).date()), user.max_streak),
         "kind_heart": int(user.total_charity_contributed),
         "coffee_ambassador": coffee_smiles,
@@ -362,6 +362,7 @@ async def build_user_summary(session: AsyncSession, user: User) -> UserSummaryOu
         biometrics_status=user.biometrics_status,
         onboarding_branch=user.onboarding_branch,
         onboarding_completed=user.onboarding_completed,
+        onboarding_bonus_awarded=user.onboarding_bonus_awarded,
         connection_steps=ConnectionStepsOut(
             step_gosuslugi_biometry=user.step_gosuslugi_biometry,
             step_sbol_linked=user.step_sbol_linked,
@@ -532,11 +533,13 @@ async def simulate_payment(
     fund: CharityFund | None = None
     city: CityStat | None = None
 
+    same_week_smile = (
+        user.last_smile_date is not None
+        and _week_start(user.last_smile_date) == _week_start(today_msk)
+    )
+
     if payload.method == "smile":
-        if (
-            user.last_smile_date is not None
-            and _week_start(user.last_smile_date) == _week_start(today_msk)
-        ):
+        if same_week_smile and streak_before > 0:
             streak_status = "unchanged"
             user.streak_count = max(user.streak_count, streak_before)
         else:
@@ -568,11 +571,11 @@ async def simulate_payment(
             user.total_charity_contributed += charity_rounding
     else:
         if payload.has_smile_terminal:
-            potential_streak = streak_before + 1
-            multiplier = get_streak_multiplier(potential_streak)
+            potential_streak = streak_before if same_week_smile and streak_before > 0 else streak_before + 1
+            multiplier = get_streak_multiplier(max(1, potential_streak))
             missed_luchiki = round(BASE_LUCHIKI_PER_SMILE * float(multiplier)) + partner_bonus
             missed_charity = _calculate_allowed_rounding(user, payload.amount)
-            if streak_before > 0:
+            if streak_before > 0 and not same_week_smile:
                 user.streak_at_risk = True
                 streak_status = "at_risk"
         fund = await session.get(CharityFund, user.selected_fund_id) if user.selected_fund_id else None
@@ -783,6 +786,7 @@ async def redeem_reward(
         metadata["fund_name"] = fund.name if fund else None
         metadata["fund_id"] = fund.id if fund else None
         metadata["city_id"] = city.id if city else None
+        metadata["charity_amount_rub"] = str(reward.charity_amount_rub)
         if reward.charity_amount_rub > Decimal("0.00"):
             await session.execute(
                 update(User)
@@ -827,6 +831,7 @@ async def redeem_reward(
                 {"user_id": user.id, "source": "charity_boost", "user_reward_id": user_reward.id},
             )
     else:
+        await session.refresh(user)
         await evaluate_achievements(session, user)
     await session.commit()
     await session.refresh(user_reward)
@@ -861,7 +866,7 @@ async def rescue_streak(
     live_streak = _effective_streak(user, today_msk)
     effective_at_risk = user.streak_at_risk or (user.streak_count > 0 and live_streak == 0)
 
-    if action in ("use_freeze", "pay_luchiki") and not effective_at_risk:
+    if not effective_at_risk:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Стрик не находится под угрозой сброса",
@@ -916,6 +921,7 @@ async def rescue_streak(
     else:
         user.streak_count = 0
         user.streak_at_risk = False
+        user.last_smile_date = None
         result_status = "reset"
 
     await session.commit()

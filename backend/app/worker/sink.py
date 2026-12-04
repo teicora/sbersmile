@@ -13,6 +13,7 @@ from app.worker.relay import wait_or_shutdown
 logger = logging.getLogger("sbersmile.worker.sink")
 
 BATCH_SIZE = 500
+MAX_POISON_RETRIES = 5
 PAYMENT_FACT_TOPICS = {"payment_processed"}
 
 _ch_lock = threading.Lock()
@@ -101,14 +102,18 @@ def _clickhouse_insert(table: str, rows: list[dict]) -> None:
 def _payment_row(message: dict) -> dict | None:
     if message.get("topic") not in PAYMENT_FACT_TOPICS:
         return None
-    payload = message.get("payload", {})
-    if "user_id" not in payload:
+    payload = message.get("payload")
+    if not isinstance(payload, dict) or "user_id" not in payload:
         logger.warning("Sink: платёжное событие без user_id пропущено: %s", message.get("event_id"))
         return None
+    event_id = message.get("event_id")
+    if not event_id:
+        logger.warning("Sink: платёжное событие без event_id пропущено")
+        return None
     return {
-        "event_id": message.get("event_id"),
+        "event_id": str(event_id),
         "user_id": int(payload["user_id"]),
-        "method": payload.get("method", ""),
+        "method": str(payload.get("method", "")),
         "amount": float(payload.get("amount", 0)),
         "luchiki_earned": int(payload.get("luchiki_earned", 0)),
         "charity_rub": float(payload.get("charity_rub", 0)),
@@ -116,13 +121,19 @@ def _payment_row(message: dict) -> dict | None:
     }
 
 
-def _event_row(message: dict) -> dict:
+def _event_row(message: dict) -> dict | None:
+    event_id = message.get("event_id")
+    if not event_id:
+        logger.warning("Sink: аналитическое событие без event_id пропущено")
+        return None
+    user_id_raw = message.get("user_id")
+    user_id = int(user_id_raw) if user_id_raw is not None else None
     return {
-        "event_id": message.get("event_id"),
-        "session_id": message.get("session_id", ""),
-        "type": message.get("type", ""),
-        "page": message.get("page"),
-        "user_id": message.get("user_id"),
+        "event_id": str(event_id),
+        "session_id": str(message.get("session_id", "")),
+        "type": str(message.get("type", "")),
+        "page": str(message["page"]) if message.get("page") is not None else None,
+        "user_id": user_id,
         "payload": json.dumps(message.get("payload", {}), ensure_ascii=False),
         "occurred_at": _normalize_datetime(message.get("occurred_at")),
     }
@@ -145,36 +156,64 @@ def _decode_message_value(raw: object) -> dict | None:
 async def process_batch(consumer, result: dict, payments_topic: str) -> bool:
     payments_rows: list[dict] = []
     event_rows: list[dict] = []
-    rewind_offsets: list[tuple[object, int]] = []
+    payments_offsets: list[tuple[object, int]] = []
+    event_offsets: list[tuple[object, int]] = []
 
     for tp, messages in result.items():
         if not messages:
             continue
-        rewind_offsets.append((tp, messages[0].offset))
+        is_payments = any(m.topic == payments_topic for m in messages)
+        if is_payments:
+            payments_offsets.append((tp, messages[0].offset))
+        else:
+            event_offsets.append((tp, messages[0].offset))
         for message in messages:
             value = _decode_message_value(message.value)
             if value is None:
                 continue
-            if message.topic == payments_topic:
-                row = _payment_row(value)
-                if row is not None:
-                    payments_rows.append(row)
-            else:
-                event_rows.append(_event_row(value))
+            try:
+                if message.topic == payments_topic:
+                    row = _payment_row(value)
+                    if row is not None:
+                        payments_rows.append(row)
+                else:
+                    row = _event_row(value)
+                    if row is not None:
+                        event_rows.append(row)
+            except (TypeError, ValueError, KeyError, AttributeError) as exc:
+                logger.warning("Sink: некорректное сообщение пропущено: %s", exc)
+                continue
+
+    payments_ok = True
+    events_ok = True
+    if payments_rows:
+        try:
+            await asyncio.to_thread(_clickhouse_insert, "analytics_payments", payments_rows)
+        except Exception as exc:
+            payments_ok = False
+            logger.warning("Sink: ошибка записи платежей в ClickHouse, откат офсетов: %s", exc)
+            for tp, offset in payments_offsets:
+                consumer.seek(tp, offset)
+
+    if event_rows:
+        try:
+            await asyncio.to_thread(_clickhouse_insert, "analytics_events", event_rows)
+        except Exception as exc:
+            events_ok = False
+            logger.warning("Sink: ошибка записи событий в ClickHouse, откат офсетов: %s", exc)
+            for tp, offset in event_offsets:
+                consumer.seek(tp, offset)
+
+    if not payments_ok or not events_ok:
+        return False
 
     try:
-        if payments_rows:
-            await asyncio.to_thread(_clickhouse_insert, "analytics_payments", payments_rows)
-        if event_rows:
-            await asyncio.to_thread(_clickhouse_insert, "analytics_events", event_rows)
         await consumer.commit()
-        logger.info("Sink: записано платежей=%s, событий=%s", len(payments_rows), len(event_rows))
-        return True
     except Exception as exc:
-        logger.warning("Sink: ошибка записи в ClickHouse, откат офсетов для повтора: %s", exc)
-        for tp, offset in rewind_offsets:
-            consumer.seek(tp, offset)
+        logger.warning("Sink: ошибка коммита офсетов Kafka: %s", exc)
         return False
+    logger.info("Sink: записано платежей=%s, событий=%s", len(payments_rows), len(event_rows))
+    return True
 
 
 async def sink_loop(shutdown_event: asyncio.Event) -> None:
@@ -198,13 +237,31 @@ async def sink_loop(shutdown_event: asyncio.Event) -> None:
                 return
 
     logger.info("Analytics-sink запущен: %s", settings.KAFKA_BOOTSTRAP_SERVERS)
+    consecutive_failures = 0
     try:
         while not shutdown_event.is_set():
-            result = await consumer.getmany(timeout_ms=5000, max_records=BATCH_SIZE)
-            if not result:
-                continue
-            ok = await process_batch(consumer, result, settings.PAYMENTS_TOPIC)
-            if not ok:
+            try:
+                result = await consumer.getmany(timeout_ms=5000, max_records=BATCH_SIZE)
+                if not result:
+                    continue
+                ok = await process_batch(consumer, result, settings.PAYMENTS_TOPIC)
+                if ok:
+                    consecutive_failures = 0
+                else:
+                    consecutive_failures += 1
+                    if consecutive_failures >= MAX_POISON_RETRIES:
+                        logger.error(
+                            "Sink: превышен лимит повторов (%s), проблемный батч пропущен",
+                            MAX_POISON_RETRIES,
+                        )
+                        await consumer.commit()
+                        consecutive_failures = 0
+                    else:
+                        await wait_or_shutdown(shutdown_event, 5.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Sink: ошибка цикла обработки (%s), повтор через 5 с", exc)
                 await wait_or_shutdown(shutdown_event, 5.0)
     finally:
         await consumer.stop()

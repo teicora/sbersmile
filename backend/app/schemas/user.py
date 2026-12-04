@@ -42,6 +42,7 @@ class UserSummaryOut(BaseModel):
     biometrics_status: str
     onboarding_branch: str | None = None
     onboarding_completed: bool
+    onboarding_bonus_awarded: bool = False
     connection_steps: ConnectionStepsOut
     streak_count: int
     max_streak: int
@@ -74,8 +75,8 @@ class OnboardingRequest(BaseModel):
     has_biometry: bool = True
     onboarding_branch: Literal["existing_bio", "new_bio"] | None = None
     city_code: str = Field(default="yakutsk", min_length=2, max_length=32)
-    selected_fund_id: int | None = None
-    consent_biometrics: bool = True
+    selected_fund_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    consent_biometrics: bool = False
 
 class OnboardingResponse(BaseModel):
 
@@ -85,7 +86,7 @@ class OnboardingResponse(BaseModel):
 class SettingsPatchRequest(BaseModel):
 
     charity_rounding_enabled: bool | None = None
-    selected_fund_id: int | None = None
+    selected_fund_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
     pinless_limit_rub: int | None = Field(default=None, ge=100, le=50000)
     a11y_large_font: bool | None = None
     city_code: str | None = Field(default=None, min_length=2, max_length=32)
@@ -130,10 +131,20 @@ class FamilyPiggyGoalPatchRequest(BaseModel):
     goal_luchiki: int = Field(ge=50, le=10000)
 
 
+class FamilyPiggyClaimResponse(BaseModel):
+    user_reward_id: int
+    title: str
+    promo_code: str
+    luchiki_spent: int
+    your_luchiki_spent: int
+    piggy: FamilyPiggyOut
+
+
 class SmilePathMilestoneOut(BaseModel):
     step: int
     title: str
-    reward_luchiki: int
+    reward_luchiki: int = 0
+    promo_code: str | None = None
     reached: bool
     claimed: bool
 
@@ -160,7 +171,10 @@ class SmilePathClaimRequest(BaseModel):
 
 class SmilePathClaimResponse(BaseModel):
     step: int
-    reward_luchiki: int
+    title: str
+    promo_code: str
+    user_reward_id: int
+    reward_luchiki: int = 0
     luchiki_balance: int
     claimed_steps: list[int]
 
@@ -195,3 +209,12 @@ class ParentConsentResponse(BaseModel):
     parent_phone: str
     status: str
     consent_link: str
+
+
+class UserNotificationOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body: str
+    url: str | None = None
+    created_at: datetime

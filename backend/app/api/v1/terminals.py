@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.rate_limit import check_ip_or_user_rate_limit_factory
 from app.core.constants import GUIDE_CONTENT
 from app.db.session import get_db
+from app.models.city import CityStat
 from app.models.terminal import Terminal
 from app.schemas.terminal import GuideResponse, TerminalOut
 from app.services.cache import cached_json_or
@@ -42,6 +44,7 @@ async def _load_terminals(
     "/terminals",
     response_model=list[TerminalOut],
     summary="Точки с биотерминалами «Оплаты улыбкой»",
+    dependencies=[Depends(check_ip_or_user_rate_limit_factory("terminals"))],
 )
 async def list_terminals(
     category: Literal["coffee", "grocery", "cafe", "pharmacy"] | None = Query(
@@ -51,6 +54,10 @@ async def list_terminals(
     city_code: str | None = Query(default=None, pattern=r"^[a-z0-9_-]{2,32}$"),
     db: AsyncSession = Depends(get_db),
 ) -> list[TerminalOut]:
+    if city_code is not None:
+        known_city = await db.scalar(select(CityStat.id).where(CityStat.code == city_code))
+        if known_city is None:
+            return []
     cache_key = f"terminals:{category or 'all'}:{city_code or 'all'}"
     data = await cached_json_or(
         cache_key,

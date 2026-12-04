@@ -9,7 +9,7 @@
   "schemaVersion": 39,
   "refresh": "1m",
   "time": {
-    "from": "now-7d",
+    "from": "now-30d",
     "to": "now"
   },
   "panels": [
@@ -30,12 +30,31 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT toStartOfMonth(occurred_at) AS time, uniqExact(user_id) AS mau FROM analytics.payments FINAL WHERE occurred_at > now() - INTERVAL 6 MONTH GROUP BY time ORDER BY time",
+          "rawSql": "WITH weeks AS (SELECT toStartOfDay(now()) - toIntervalDay(number * 7) AS time FROM numbers(26)) SELECT w.time AS time, uniqExactIf(p.user_id, p.occurred_at > w.time - INTERVAL 30 DAY AND p.occurred_at <= w.time + INTERVAL 1 DAY) AS mau FROM weeks w CROSS JOIN (SELECT user_id, occurred_at FROM analytics.payments FINAL WHERE occurred_at > now() - INTERVAL 7 MONTH) p GROUP BY w.time ORDER BY w.time",
           "queryType": "sql",
           "editorMode": "code",
           "format": 0
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "id": 2,
@@ -126,12 +145,33 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "WITH cohorts AS (SELECT user_id, toStartOfWeek(min(occurred_at)) AS cohort FROM analytics.payments FINAL GROUP BY user_id), activity AS (SELECT user_id, toStartOfWeek(occurred_at) AS act_week FROM analytics.payments FINAL GROUP BY user_id, act_week) SELECT c.cohort AS cohortWeek, uniqExact(c.user_id) AS cohortSize, countIf(a.act_week = c.cohort + INTERVAL 1 WEEK) AS week1, round(countIf(a.act_week = c.cohort + INTERVAL 1 WEEK) / uniqExact(c.user_id), 3) AS week1Rate, countIf(a.act_week = c.cohort + INTERVAL 2 WEEK) AS week2, round(countIf(a.act_week = c.cohort + INTERVAL 2 WEEK) / uniqExact(c.user_id), 3) AS week2Rate FROM cohorts c LEFT JOIN activity a ON a.user_id = c.user_id GROUP BY cohortWeek ORDER BY cohortWeek DESC LIMIT 12",
+          "rawSql": "WITH cohorts AS (SELECT user_id, toStartOfWeek(min(occurred_at)) AS cohort FROM analytics.payments FINAL GROUP BY user_id), activity AS (SELECT user_id, toStartOfWeek(occurred_at) AS act_week FROM analytics.payments FINAL GROUP BY user_id, act_week) SELECT c.cohort AS cohortWeek, uniqExact(c.user_id) AS cohortSize, if(c.cohort + INTERVAL 1 WEEK <= toStartOfWeek(now()), toNullable(countIf(a.act_week = c.cohort + INTERVAL 1 WEEK)), NULL) AS week1, if(c.cohort + INTERVAL 1 WEEK <= toStartOfWeek(now()), toNullable(round(countIf(a.act_week = c.cohort + INTERVAL 1 WEEK) / uniqExact(c.user_id), 3)), NULL) AS week1Rate, if(c.cohort + INTERVAL 2 WEEK <= toStartOfWeek(now()), toNullable(countIf(a.act_week = c.cohort + INTERVAL 2 WEEK)), NULL) AS week2, if(c.cohort + INTERVAL 2 WEEK <= toStartOfWeek(now()), toNullable(round(countIf(a.act_week = c.cohort + INTERVAL 2 WEEK) / uniqExact(c.user_id), 3)), NULL) AS week2Rate FROM cohorts c LEFT JOIN activity a ON a.user_id = c.user_id GROUP BY cohortWeek ORDER BY cohortWeek DESC LIMIT 12",
           "queryType": "sql",
           "editorMode": "code",
           "format": 1
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^week[12]Rate$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

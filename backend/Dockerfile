@@ -19,7 +19,7 @@ RUN poetry install --no-root --only main
 
 COPY --chown=appuser:appuser . .
 
-RUN mkdir -p /tmp/prometheus_multiproc && chown appuser:appuser /tmp/prometheus_multiproc
+RUN mkdir -p /tmp/prometheus_multiproc /var/lib/sbersmile && chown appuser:appuser /tmp/prometheus_multiproc /var/lib/sbersmile
 
 USER appuser
 

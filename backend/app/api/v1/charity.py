@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,9 +14,11 @@ from app.schemas.charity import (
     CityStatOut,
     SelectFundRequest,
 )
-from app.services.gamification import get_user_or_404
+from app.services.gamification import _ensure_monthly_period, get_user_or_404
 
 router = APIRouter(tags=["charity"])
+
+MAX_PG_INT32 = 2_147_483_647
 
 @router.get(
     "/charity/overview/{user_id}",
@@ -23,11 +27,12 @@ router = APIRouter(tags=["charity"])
 )
 async def get_charity_overview(
     request: Request,
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     db: AsyncSession = Depends(get_db),
 ) -> CharityOverviewResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)
     user = await get_user_or_404(db, user_id)
+    _ensure_monthly_period(user, datetime.now(timezone.utc))
 
     fund_rows = list(
         await db.scalars(
@@ -113,8 +118,8 @@ async def get_charity_overview(
 )
 async def select_charity_fund(
     request: Request,
-    fund_id: int,
     payload: SelectFundRequest,
+    fund_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     db: AsyncSession = Depends(get_db),
 ) -> CharityFundOut:
     user_id = await user_id_from_token_or_path(db, request, payload.user_id)

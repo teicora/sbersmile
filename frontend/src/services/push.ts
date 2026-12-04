@@ -108,18 +108,25 @@ export async function disablePush(): Promise<{ ok: boolean; message: string }> {
   const subscription = await currentSubscription();
   if (!subscription) return { ok: true, message: 'Подписка уже отключена' };
   const endpoint = subscription.endpoint;
-  await subscription.unsubscribe();
   await api.unsubscribePush(endpoint);
+  await subscription.unsubscribe();
   return { ok: true, message: 'Push-уведомления отключены' };
 }
 
 export async function sendLocalPreview(title: string, body: string): Promise<void> {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('sbersmile:local-push', {
+        detail: { title, body, url: '/', sent_at: new Date().toISOString() },
+      }),
+    );
+  }
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
   await registration.showNotification(title, {
     body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icons/icon-192.svg',
+    badge: '/icons/icon-192.svg',
     data: { url: '/' },
   });
 }

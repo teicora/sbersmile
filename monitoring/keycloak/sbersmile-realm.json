@@ -18,8 +18,10 @@
       "username": "+79140000001",
       "enabled": true,
       "email": "alexey@sbersmile.demo",
+      "emailVerified": true,
       "firstName": "Алексей",
       "lastName": "Снежин",
+      "requiredActions": [],
       "attributes": {
         "app_user_id": "1"
       },
@@ -35,8 +37,10 @@
       "username": "+79160000002",
       "enabled": true,
       "email": "maria@sbersmile.demo",
+      "emailVerified": true,
       "firstName": "Мария",
       "lastName": "Полярная",
+      "requiredActions": [],
       "attributes": {
         "app_user_id": "2"
       },
@@ -51,8 +55,11 @@
     {
       "username": "operator",
       "enabled": true,
+      "email": "operator@sbersmile.demo",
+      "emailVerified": true,
       "firstName": "Оператор",
       "lastName": "Стенда",
+      "requiredActions": [],
       "realmRoles": [
         "operator"
       ],

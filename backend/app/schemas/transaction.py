@@ -6,9 +6,9 @@ from pydantic import BaseModel, Field
 
 class SimulateTransactionRequest(BaseModel):
 
-    user_id: int = 1
-    terminal_id: int | None = None
-    amount: Decimal = Field(..., gt=0, le=Decimal("1000000.00"))
+    user_id: int = Field(default=1, ge=1, le=2_147_483_647)
+    terminal_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    amount: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("1000000.00"), decimal_places=2)
     method: Literal["smile", "card"]
     merchant_name: str | None = Field(default=None, min_length=1, max_length=160)
     merchant_category: str | None = Field(default=None, max_length=64)

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ router = APIRouter(tags=["dashboard"])
 )
 async def get_dashboard(
     request: Request,
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=2_147_483_647),
     db: AsyncSession = Depends(get_db),
 ) -> DashboardResponse:
     user_id = await user_id_from_token_or_path(db, request, user_id)

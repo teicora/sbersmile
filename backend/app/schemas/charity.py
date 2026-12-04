@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.transaction import TransactionOut
 from app.schemas.money import Rub
@@ -82,4 +82,4 @@ class CharityOverviewResponse(BaseModel):
 
 class SelectFundRequest(BaseModel):
 
-    user_id: int = 1
+    user_id: int = Field(default=1, ge=1, le=2_147_483_647)

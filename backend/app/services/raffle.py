@@ -40,6 +40,18 @@ async def run_weekly_draw_if_due(session: AsyncSession) -> tuple[int, str] | Non
         stmt = stmt.with_for_update()
     users = (await session.execute(stmt)).all()
     if not users:
+        session.add(
+            RaffleDraw(
+                week_start=draw_week,
+                winner_user_id=None,
+                tickets_in_pool=0,
+                prize_promo=None,
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
         return None
 
     total_tickets = sum(int(tickets) for _, tickets in users)

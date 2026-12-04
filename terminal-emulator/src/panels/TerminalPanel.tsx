@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -12,7 +12,15 @@ import {
   Store,
   Terminal as TerminalIcon,
 } from 'lucide-react';
-import { adminApi, type AdminUser, type BiometryState, type SimulateResponse, type TerminalPoint } from '../api';
+import {
+  adminApi,
+  formatAdminDetail,
+  generateIdempotencyKey,
+  type AdminUser,
+  type BiometryState,
+  type SimulateResponse,
+  type TerminalPoint,
+} from '../api';
 import { STATUS_LABEL } from './BiometryPanel';
 
 type ScreenState =
@@ -72,6 +80,8 @@ interface Props {
   selectedUserId: number | null;
   onSelectUser: (userId: number) => void;
   reloadTerminals: () => void;
+  onPaid: () => void;
+  onUnauthorized: (error: unknown) => void;
 }
 
 export function TerminalPanel({
@@ -81,6 +91,8 @@ export function TerminalPanel({
   selectedUserId,
   onSelectUser,
   reloadTerminals,
+  onPaid,
+  onUnauthorized,
 }: Props) {
   const [selectedTerminalId, setSelectedTerminalId] = useState<number>(terminals[0]?.id ?? 1);
   const [amountInput, setAmountInput] = useState<string>('243');
@@ -96,6 +108,18 @@ export function TerminalPanel({
   }, [selectedTerminalId, terminals]);
 
   const [biometry, setBiometry] = useState<BiometryState | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setBiometry(null);
+  }, [selectedUserId]);
 
   useEffect(() => {
     if (!token || !selectedUserId) return;
@@ -106,7 +130,9 @@ export function TerminalPanel({
         .then((state) => {
           if (!cancelled) setBiometry(state);
         })
-        .catch(() => undefined);
+        .catch((err) => {
+          if (!cancelled) onUnauthorized(err);
+        });
     };
     void load();
     const timer = window.setInterval(load, biometry?.status === 'pending_ebs' ? 2000 : 10000);
@@ -114,13 +140,14 @@ export function TerminalPanel({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [token, selectedUserId, biometry?.status]);
+  }, [token, selectedUserId, biometry?.status, onUnauthorized]);
 
-  const biometryHint = biometry
-    ? {
-        [selectedUserId ?? 0]: `ЕБС: ${STATUS_LABEL[biometry.status] ?? biometry.status}`,
-      }
-    : undefined;
+  const biometryHint =
+    biometry && biometry.user_id === selectedUserId
+      ? {
+          [selectedUserId ?? 0]: `ЕБС: ${STATUS_LABEL[biometry.status] ?? biometry.status}`,
+        }
+      : undefined;
 
   const selectedTerminal = useMemo(
     () => terminals.find((t) => t.id === selectedTerminalId) ?? terminals[0] ?? null,
@@ -128,7 +155,11 @@ export function TerminalPanel({
   );
 
   const parsedAmount = Number(amountInput.replace(',', '.'));
-  const isAmountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
+  const normalizedAmount = Number.isFinite(parsedAmount)
+    ? Math.round(parsedAmount * 100) / 100
+    : NaN;
+  const isAmountValid =
+    Number.isFinite(normalizedAmount) && normalizedAmount >= 0.01 && normalizedAmount <= 1000000;
   const isBusy =
     screenState === 'scanning' ||
     screenState === 'recognized' ||
@@ -142,11 +173,14 @@ export function TerminalPanel({
     if (method === 'smile') {
       setScreenState('scanning');
       await new Promise((resolve) => window.setTimeout(resolve, 950));
+      if (!mountedRef.current) return;
       setScreenState('recognized');
       await new Promise((resolve) => window.setTimeout(resolve, 400));
+      if (!mountedRef.current) return;
     } else {
       setScreenState('card_processing');
       await new Promise((resolve) => window.setTimeout(resolve, 400));
+      if (!mountedRef.current) return;
     }
 
     const startedAt = performance.now();
@@ -157,15 +191,19 @@ export function TerminalPanel({
         user_id: selectedUserId ?? users[0]?.id ?? 1,
         terminal_id: selectedTerminal?.id ?? null,
         merchant_name: selectedTerminal?.name ?? 'Терминал Сбера',
-        amount: parsedAmount,
+        amount: normalizedAmount,
         method,
         has_smile_terminal: true,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: generateIdempotencyKey(),
       });
+      if (!mountedRef.current) return;
       const latencyMs = Math.round(performance.now() - startedAt);
 
       if (status !== 200) {
-        const detail = data.detail || `HTTP ${status}`;
+        if (status === 401) {
+          onUnauthorized(401);
+        }
+        const detail = formatAdminDetail(data?.detail, status);
         setErrorMsg(detail);
         setScreenState('error');
         setLogs((prev) => [
@@ -175,7 +213,7 @@ export function TerminalPanel({
             httpStatus: status,
             method,
             merchantName: selectedTerminal?.name ?? 'Терминал',
-            amount: parsedAmount,
+            amount: normalizedAmount,
             luchikiDelta: '0',
             charityDelta: '0 ₽',
             latencyMs,
@@ -188,6 +226,7 @@ export function TerminalPanel({
 
       setLastResult(data);
       setScreenState(method === 'smile' ? 'paid_smile' : 'paid_card');
+      onPaid();
       setLogs((prev) => [
         {
           id: `${data.transaction_id}-${Date.now()}`,

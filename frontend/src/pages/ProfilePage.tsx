@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import confetti from 'canvas-confetti';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Check,
+  ChevronLeft,
   ChevronRight,
   Coffee,
   Compass,
+  Copy,
   Flame,
+  Gift,
   Heart,
+  Pencil,
   SlidersHorizontal,
   Smile,
   Snowflake,
@@ -14,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { SberButton } from '../components/ui/SberButton';
+import { SberKot } from '../components/ui/SberKot';
 import { useApp } from '../context/AppContext';
 import { DEMO_PROFILE } from '../data/demoFallback';
 import { api } from '../services/api';
@@ -27,12 +34,37 @@ const FAMILY_GOAL_PRESETS = [
 ] as const;
 
 function BadgeIcon({ item }: { item: AchievementItem }) {
-  const key = `${item.icon_name} ${item.code} ${item.title}`.toLowerCase();
-  if (key.includes('smile') || key.includes('улыб')) {
+  const icon = item.icon_name.toLowerCase();
+  if (icon === 'snowflake') {
+    return <Snowflake className="w-5 h-5 text-[#0284C7]" />;
+  }
+  if (icon === 'smile') {
     return <Smile className="w-5 h-5 text-[#08A652]" />;
+  }
+  if (icon === 'flame') {
+    return <Flame className="w-5 h-5 text-[#EA580C]" />;
+  }
+  if (icon === 'coffee') {
+    return <Coffee className="w-5 h-5 text-[#0F172A]" />;
+  }
+  if (icon === 'heart') {
+    return <Heart className="w-5 h-5 text-[#0F172A]" />;
+  }
+  if (icon === 'compass') {
+    return <Compass className="w-5 h-5 text-[#0284C7]" />;
+  }
+  if (icon === 'trophy') {
+    return <Trophy className="w-5 h-5 text-[#FFB800]" />;
+  }
+  const key = `${item.code} ${item.title}`.toLowerCase();
+  if (key.includes('frost') || key.includes('мороз')) {
+    return <Snowflake className="w-5 h-5 text-[#0284C7]" />;
   }
   if (key.includes('flame') || key.includes('серия')) {
     return <Flame className="w-5 h-5 text-[#EA580C]" />;
+  }
+  if (key.includes('smile') || key.includes('улыб')) {
+    return <Smile className="w-5 h-5 text-[#08A652]" />;
   }
   if (key.includes('coffee') || key.includes('кофе')) {
     return <Coffee className="w-5 h-5 text-[#0F172A]" />;
@@ -43,14 +75,11 @@ function BadgeIcon({ item }: { item: AchievementItem }) {
   if (key.includes('compass') || key.includes('исслед')) {
     return <Compass className="w-5 h-5 text-[#0284C7]" />;
   }
-  if (key.includes('snow') || key.includes('недел')) {
-    return <Snowflake className="w-5 h-5 text-[#0284C7]" />;
-  }
   return <Trophy className="w-5 h-5 text-[#FFB800]" />;
 }
 
 export function ProfilePage() {
-  const { userId, dashboard, offlineDemo, dataVersion } = useApp();
+  const { userId, dashboard, offlineDemo, dataVersion, refreshDashboard } = useApp();
   const navigate = useNavigate();
 
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
@@ -69,6 +98,15 @@ export function ProfilePage() {
   const [joinCode, setJoinCode] = useState('');
   const [piggyMsg, setPiggyMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [piggyBusy, setPiggyBusy] = useState(false);
+  const [claimingPiggy, setClaimingPiggy] = useState(false);
+  const [claimPiggyError, setClaimPiggyError] = useState<string | null>(null);
+  const [claimedPrize, setClaimedPrize] = useState<{
+    title: string;
+    promo_code: string;
+    luchiki_spent: number;
+    your_luchiki_spent: number;
+  } | null>(null);
+  const [prizeCopied, setPrizeCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -195,44 +233,139 @@ export function ProfilePage() {
     setTimeout(() => setInviteCopied(false), 2000);
   };
 
+  const handleCopyPrizeCode = (code: string) => {
+    navigator.clipboard?.writeText(code).catch(() => undefined);
+    setPrizeCopied(true);
+    setTimeout(() => setPrizeCopied(false), 1800);
+  };
+
+  const handleClaimPiggy = async () => {
+    if (claimingPiggy || familyRemaining > 0) return;
+    setClaimingPiggy(true);
+    setClaimPiggyError(null);
+    try {
+      if (offlineDemo) {
+        let toSpend = familyGoal;
+        const nextMembers = familyMembers.map((m) => {
+          const share = Math.min(m.luchiki, Math.round((familyGoal * m.luchiki) / Math.max(1, familyTotal)));
+          const actual = Math.min(toSpend, share);
+          toSpend -= actual;
+          return { ...m, luchiki: m.luchiki - actual };
+        });
+        if (toSpend > 0) {
+          for (const m of nextMembers) {
+            if (toSpend <= 0) break;
+            const extra = Math.min(m.luchiki, toSpend);
+            m.luchiki -= extra;
+            toSpend -= extra;
+          }
+        }
+        const nextTotal = nextMembers.reduce((acc, m) => acc + m.luchiki, 0);
+        const titleLower = familyGoalTitle.toLowerCase();
+        const prefix = titleLower.includes('sberboom') || titleLower.includes('колонк')
+          ? 'BOOM'
+          : titleLower.includes('приют') || titleLower.includes('помощ')
+            ? 'DOBRO'
+            : titleLower.includes('смартфон')
+              ? 'SBER'
+              : 'FAM';
+        const code = `${prefix}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+        const youBefore = familyMembers.find((m) => m.is_you)?.luchiki ?? 0;
+        const youAfter = nextMembers.find((m) => m.is_you)?.luchiki ?? 0;
+        setPiggy({
+          goal_title: familyGoalTitle,
+          goal_luchiki: familyGoal,
+          total_luchiki: nextTotal,
+          progress_pct: Math.min(100, Math.round((nextTotal / Math.max(1, familyGoal)) * 100)),
+          remaining_luchiki: Math.max(0, familyGoal - nextTotal),
+          invite_code: inviteCode,
+          members: nextMembers,
+        });
+        setClaimedPrize({
+          title: `Семейный приз: ${familyGoalTitle}`,
+          promo_code: code,
+          luchiki_spent: familyGoal,
+          your_luchiki_spent: Math.max(0, youBefore - youAfter),
+        });
+      } else {
+        const res = await api.claimFamilyPiggy(userId);
+        setPiggy(res.piggy);
+        setClaimedPrize({
+          title: res.title,
+          promo_code: res.promo_code,
+          luchiki_spent: res.luchiki_spent,
+          your_luchiki_spent: res.your_luchiki_spent,
+        });
+        api
+          .getProfile(userId)
+          .then((freshProfile) => setProfile(freshProfile))
+          .catch(() => undefined);
+        await refreshDashboard();
+      }
+      confetti({
+        particleCount: 65,
+        spread: 70,
+        origin: { y: 0.65 },
+        colors: ['#FFD233', '#10D876', '#38BDF8', '#FF4D6D'],
+      });
+    } catch (err) {
+      setClaimPiggyError(err instanceof Error ? err.message : 'Не удалось получить приз');
+    } finally {
+      setClaimingPiggy(false);
+    }
+  };
+
   return (
     <div className="space-y-4 pt-3">
-      {/* Detail Nav Header */}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="px-3.5 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[13px] font-semibold text-[#0F172A] active:scale-[0.97] transition"
+          aria-label="Назад"
+          className="w-10 h-10 rounded-full bg-white border border-black/[0.07] shadow-sm flex items-center justify-center text-[#101828] active:scale-[0.96] transition"
         >
-          ‹ Назад
+          <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
-        <h1 className="text-[17px] font-bold text-[#0F172A]">Профиль</h1>
-        <span className="text-[13px] font-bold text-[#067A3C] min-w-[54px] text-right">
+        <h1 className="text-[17px] font-bold text-[#101828]">Профиль</h1>
+        <span className="px-2.5 py-1 rounded-full bg-[#EAF7EF] text-[#0E6E36] text-[12px] font-semibold tabular-nums">
           Ур. {user.level}
         </span>
       </div>
 
-      {/* User Card */}
-      <div className="sber-card p-4 flex items-center gap-3.5">
-        <div className="w-12 h-12 rounded-full bg-gradient-brand text-white font-bold text-[19px] flex items-center justify-center shrink-0">
-          {user.avatar_initials}
+      <div className="sber-card p-4 space-y-3">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-full bg-[#159E4C] text-white font-bold text-[18px] flex items-center justify-center shrink-0">
+            {user.avatar_initials}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[16px] font-bold text-[#101828] truncate">{user.full_name}</p>
+            <p className="text-[12.5px] text-[#526071] mt-0.5 truncate">{user.city_name}</p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <p className="text-[16px] font-bold text-[#0F172A] truncate">
-            {user.full_name} • {user.city_name}
-          </p>
-          <p className="text-[12px] font-medium text-[#067A3C] mt-0.5 truncate">
-            Уровень {user.level} ({user.xp_in_level} / {user.xp_for_next_level} XP) •{' '}
-            {user.total_smiles_count} улыбок
-          </p>
-          <p className="text-[11px] text-[#64748B] mt-0.5 truncate">
-            Макс. стрик: {user.max_streak} нед. · Доля улыбок: {user.smile_share_pct.toFixed(1)}%
-          </p>
+
+        <div className="grid grid-cols-3 gap-2 pt-1">
+          <div className="rounded-[14px] bg-[#F6F8FA] px-3 py-2">
+            <p className="text-[11px] text-[#526071]">Улыбки</p>
+            <p className="text-[15px] font-bold text-[#101828] tabular-nums mt-0.5">
+              {user.total_smiles_count}
+            </p>
+          </div>
+          <div className="rounded-[14px] bg-[#F6F8FA] px-3 py-2">
+            <p className="text-[11px] text-[#526071]">Рекорд</p>
+            <p className="text-[15px] font-bold text-[#101828] tabular-nums mt-0.5">
+              {user.max_streak} нед.
+            </p>
+          </div>
+          <div className="rounded-[14px] bg-[#F6F8FA] px-3 py-2">
+            <p className="text-[11px] text-[#526071]">Доля</p>
+            <p className="text-[15px] font-bold text-[#159E4C] tabular-nums mt-0.5">
+              {user.smile_share_pct.toFixed(0)}%
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Expanded Family Piggy Bank Hero Widget */}
-      <div className="rounded-[24px] bg-gradient-mint-ice p-4 text-[#0A2E1A] space-y-3 shadow-card-soft">
+      <div className="rounded-[22px] bg-[#EAF6EF] border border-[#C6EBD4] p-4 text-[#0F291A] space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[16px] font-bold">Семейная копилка</h2>
           <button
@@ -241,49 +374,75 @@ export function ProfilePage() {
               setPiggyMsg(null);
               setPiggyModalOpen(true);
             }}
-            className="px-2.5 py-1 rounded-full bg-white text-[#067A3C] text-[11px] font-semibold shrink-0 active:scale-[0.97] transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#0E6E36] text-[11.5px] font-semibold shrink-0 active:scale-[0.97] transition"
           >
-            Цель: {familyGoalTitle} ✎
+            <span>{familyGoalTitle}</span>
+            <Pencil className="w-3 h-3" aria-hidden="true" />
           </button>
         </div>
 
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-[22px] font-bold tracking-tight">
-            {familyTotal} / {familyGoal} Лучиков
+          <p className="text-[22px] font-bold tracking-tight tabular-nums">
+            {familyTotal} из {familyGoal} Лучиков
           </p>
-          <span className="text-[14px] font-bold text-[#067A3C]">{familyPct}%</span>
+          <span className="text-[14px] font-bold text-[#0E6E36] tabular-nums">{familyPct}%</span>
         </div>
 
-        <div className="h-2.5 rounded-full bg-white/70 overflow-hidden">
+        <div className="h-2 rounded-full bg-white/80 overflow-hidden">
           <div
-            className="h-full rounded-full bg-[#08A652] transition-all duration-300"
+            className="h-full rounded-full bg-[#159E4C] transition-all duration-300"
             style={{ width: `${familyPct}%` }}
           />
         </div>
 
-        <p className="text-[12px] text-[#0A2E1A]/80 leading-4">
-          {familyMembers.length <= 1
-            ? `Пока вы копите один — пригласите близких по коду ${inviteCode} или введите код друга`
-            : familyRemaining > 0
-              ? `Улыбки ${familyMembers.length} участников складываются в общий баланс — осталось ${familyRemaining} Лучиков`
-              : `Цель достигнута! Можно забирать «${familyGoalTitle}»`}
+        <p className="text-[12.5px] text-[#0F291A]/80 leading-4">
+          {familyRemaining === 0
+            ? `Цель достигнута! Можно забирать «${familyGoalTitle}».`
+            : familyMembers.length <= 1
+              ? `Пока вы копите один. Пригласите близких по коду ${inviteCode} или введите их код.`
+              : `Улыбки ${familyMembers.length} участников складываются в общий баланс — осталось ${familyRemaining} Лучиков.`}
         </p>
+
+        {familyRemaining === 0 && (
+          <SberButton
+            variant="gold"
+            loading={claimingPiggy}
+            loadingText="Оформляем приз…"
+            onClick={() => void handleClaimPiggy()}
+          >
+            <Gift className="w-4 h-4" aria-hidden="true" />
+            <span>Забрать приз «{familyGoalTitle}»</span>
+          </SberButton>
+        )}
+
+        {claimPiggyError && (
+          <p className="text-[12px] font-semibold text-[#DC2626] bg-[#FEF2F2] rounded-xl px-3 py-2">
+            {claimPiggyError}
+          </p>
+        )}
 
         <div className="flex items-center gap-2 flex-wrap pt-0.5">
           {familyMembers.map((m, i) => (
             <span
               key={m.user_id ?? i}
-              className="px-3 py-1.5 rounded-full bg-white/95 text-[12px] font-semibold text-[#0A2E1A]"
+              className="px-3 py-1.5 rounded-full bg-white text-[12px] font-semibold text-[#101828] tabular-nums"
             >
-              {m.name} · {m.luchiki}
+              {m.name}: {m.luchiki}
             </span>
           ))}
           <button
             type="button"
             onClick={handleInvite}
-            className="px-3 py-1.5 rounded-full bg-[#0A2E1A] text-white text-[12px] font-semibold active:scale-[0.96] transition"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#101828] text-white text-[12px] font-semibold active:scale-[0.97] transition"
           >
-            {inviteCopied ? `Код ${inviteCode} скопирован ✓` : '+ Пригласить'}
+            {inviteCopied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#22C55E]" aria-hidden="true" />
+                <span>Код скопирован</span>
+              </>
+            ) : (
+              <span>Пригласить</span>
+            )}
           </button>
           <button
             type="button"
@@ -291,21 +450,20 @@ export function ProfilePage() {
               setPiggyMsg(null);
               setPiggyModalOpen(true);
             }}
-            className="px-3 py-1.5 rounded-full bg-white/75 text-[#067A3C] text-[12px] font-semibold active:scale-[0.96] transition"
+            className="px-3 py-1.5 rounded-full bg-white/80 text-[#0E6E36] text-[12px] font-semibold active:scale-[0.97] transition"
           >
             Ввести код
           </button>
         </div>
       </div>
 
-      {/* Achievements 2x3 Grid */}
       <section className="space-y-2.5">
-        <h2 className="text-[15px] font-bold text-[#0F172A]">
-          Достижения ({unlockedCount} из {achievements.length} открыто)
+        <h2 className="text-[16px] font-bold text-[#101828] px-0.5">
+          Достижения ({unlockedCount} из {achievements.length})
         </h2>
 
         <div className="grid grid-cols-3 gap-2.5">
-          {achievements.slice(0, 6).map((item) => {
+          {achievements.map((item) => {
             const pct = Math.min(100, Math.round((item.progress_value / Math.max(1, item.target_value)) * 100));
             return (
               <div
@@ -352,7 +510,7 @@ export function ProfilePage() {
             <Compass className="w-5 h-5 text-[#0284C7] shrink-0" />
             <div className="min-w-0">
               <p className="text-[14px] font-semibold text-[#0F172A]">
-                Онбординг и гайд подключения
+                Подключение оплаты улыбкой
               </p>
               <p className="text-[12px] text-[#64748B] truncate">
                 {completedSteps} из 3 шагов • Биометрия, город и фонд
@@ -425,7 +583,7 @@ export function ProfilePage() {
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[14px] font-bold text-[#0F172A]">−{tx.amount} ₽</p>
+                      <p className="text-[14px] font-bold text-[#0F172A]">−{formatRub(tx.amount)} ₽</p>
                       {isSmile ? (
                         <p className="text-[11px] font-semibold text-[#067A3C] mt-0.5">
                           +{tx.luchiki_earned} Лучиков
@@ -563,6 +721,69 @@ export function ProfilePage() {
                   {piggyMsg.text}
                 </p>
               )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {claimedPrize && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setClaimedPrize(null)}
+            className="fixed inset-0 z-50 bg-[#0B131E]/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ y: 60, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 60, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] rounded-[28px] bg-white p-6 text-center space-y-4 shadow-floating relative"
+            >
+              <button
+                type="button"
+                onClick={() => setClaimedPrize(null)}
+                aria-label="Закрыть"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#F4F7F9] flex items-center justify-center text-[#64748B]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <SberKot mood="thumbsup" className="w-24 h-24 mx-auto" />
+              <div>
+                <h3 className="text-[20px] font-bold text-[#0F172A]">Приз получен!</h3>
+                <p className="text-[13px] text-[#64748B] mt-1">{claimedPrize.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyPrizeCode(claimedPrize.promo_code)}
+                className="w-full rounded-2xl bg-[#E6F9EE] border border-[#10D876]/40 px-4 py-3 flex items-center justify-between text-[#067A3C] font-bold"
+              >
+                <span className="tabular-nums">{claimedPrize.promo_code}</span>
+                <span className="inline-flex items-center gap-1 text-[12px]">
+                  {prizeCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  {prizeCopied ? 'Скопировано' : 'Копировать'}
+                </span>
+              </button>
+              <p className="text-[12px] text-[#526071] tabular-nums">
+                Списано из копилки: {claimedPrize.luchiki_spent} Лучиков
+                {claimedPrize.your_luchiki_spent !== claimedPrize.luchiki_spent
+                  ? ` (ваш вклад: ${claimedPrize.your_luchiki_spent})`
+                  : ''}
+                . Промокод сохранён в разделе «Лучики → Мои награды и промокоды».
+              </p>
+              <div className="space-y-2">
+                <SberButton onClick={() => setClaimedPrize(null)}>Отлично</SberButton>
+                <SberButton
+                  variant="secondary"
+                  onClick={() => {
+                    setClaimedPrize(null);
+                    navigate('/rewards');
+                  }}
+                >
+                  Открыть мои награды
+                </SberButton>
+              </div>
             </motion.div>
           </motion.div>
         )}

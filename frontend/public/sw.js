@@ -17,14 +17,31 @@ self.addEventListener('push', (event) => {
   const title = payload.title || 'СберУлыбка';
   const options = {
     body: payload.body || '',
-    icon: payload.icon || '/icons/icon-192.png',
-    badge: payload.badge || '/icons/icon-192.png',
+    icon: payload.icon || '/icons/icon-192.svg',
+    badge: payload.badge || '/icons/icon-192.svg',
     data: { url: payload.url || '/', sent_at: payload.sent_at || null },
     tag: payload.tag || 'sbersmile',
     renotify: true,
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'PUSH_RECEIVED',
+            payload: {
+              title,
+              body: options.body,
+              url: options.data.url,
+              sent_at: options.data.sent_at || new Date().toISOString(),
+            },
+          });
+        }
+      }),
+    ]),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

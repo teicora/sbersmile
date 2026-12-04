@@ -42,7 +42,7 @@ export function GuidePage() {
     status: dashboard?.user.biometrics_status ?? 'none',
     has_biometry: dashboard?.user.has_biometry ?? false,
     seconds_left: 0,
-    verification_delay_seconds: 12,
+    verification_delay_seconds: 5,
   });
   const [requestingBio, setRequestingBio] = useState(false);
   const [bioError, setBioError] = useState<string | null>(null);
@@ -83,8 +83,8 @@ export function GuidePage() {
   }, [offlineDemo, userId, dataVersion]);
 
   useEffect(() => {
-    if (offlineDemo) return;
     if (bioState.status !== 'pending_ebs') return;
+    let cancelled = false;
 
     const tickTimer = window.setInterval(() => {
       setBioState((prev) =>
@@ -94,9 +94,32 @@ export function GuidePage() {
       );
     }, 1000);
 
+    if (offlineDemo) {
+      const doneTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        setBioState({
+          status: 'active',
+          has_biometry: true,
+          seconds_left: 0,
+          verification_delay_seconds: 5,
+        });
+        setSteps((prev) => ({
+          ...prev,
+          step_gosuslugi_biometry: true,
+          step_sbol_linked: true,
+        }));
+      }, 5000);
+      return () => {
+        cancelled = true;
+        window.clearInterval(tickTimer);
+        window.clearTimeout(doneTimer);
+      };
+    }
+
     const pollTimer = window.setInterval(async () => {
       try {
         const fresh = await api.getBiometricsState(userId);
+        if (cancelled) return;
         setBioState(fresh);
         if (fresh.status === 'active') {
           window.clearInterval(pollTimer);
@@ -106,9 +129,10 @@ export function GuidePage() {
       } catch {
         return;
       }
-    }, 2000);
+    }, 1000);
 
     return () => {
+      cancelled = true;
       window.clearInterval(tickTimer);
       window.clearInterval(pollTimer);
     };
@@ -127,19 +151,6 @@ export function GuidePage() {
         verification_delay_seconds: 5,
       });
       setRequestingBio(false);
-      window.setTimeout(() => {
-        setBioState({
-          status: 'active',
-          has_biometry: true,
-          seconds_left: 0,
-          verification_delay_seconds: 5,
-        });
-        setSteps((prev) => ({
-          ...prev,
-          step_gosuslugi_biometry: true,
-          step_sbol_linked: true,
-        }));
-      }, 5000);
       return;
     }
 
@@ -157,6 +168,7 @@ export function GuidePage() {
   const handleParentSubmit = async () => {
     if (!parentPhone.trim() || parentBusy) return;
     setParentBusy(true);
+    setBioError(null);
     try {
       if (offlineDemo) {
         setParentLink('https://online.sberbank.ru/smile/parent-consent/PCR-001-2026');
@@ -164,6 +176,8 @@ export function GuidePage() {
         const res = await api.requestParentConsent(userId, parentPhone.trim());
         setParentLink(res.consent_link);
       }
+    } catch (err) {
+      setBioError(err instanceof Error ? err.message : 'Не удалось создать ссылку для родителя');
     } finally {
       setParentBusy(false);
     }
@@ -171,7 +185,7 @@ export function GuidePage() {
 
   const isActive = bioState.status === 'active' || bioState.has_biometry;
   const isPending = bioState.status === 'pending_ebs';
-  const totalDelay = Math.max(1, bioState.verification_delay_seconds || 12);
+  const totalDelay = Math.max(1, bioState.verification_delay_seconds || 5);
   const ebsProgressPct = isPending
     ? Math.min(100, Math.max(8, Math.round(((totalDelay - bioState.seconds_left) / totalDelay) * 100)))
     : isActive
@@ -189,16 +203,16 @@ export function GuidePage() {
       <div className="space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => navigate(-1)}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[12px] font-semibold text-[#0F172A]"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[12px] font-semibold text-[#0F172A] shrink-0"
             >
               ‹
             </button>
-            <h1 className="text-[20px] font-bold text-[#0F172A] tracking-tight">
-              Гайд подключения
+            <h1 className="text-[18px] leading-tight font-bold text-[#0F172A] tracking-tight">
+              Подключение оплаты улыбкой
             </h1>
           </div>
           <span className="px-3 py-1 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-semibold shrink-0">
@@ -312,13 +326,13 @@ export function GuidePage() {
                   loading={requestingBio}
                   onClick={() => void handleRequestBiometrics()}
                 >
-                  Запросить регистрацию в ЕБС
+                  Проверить регистрацию в ЕБС
                 </SberButton>
                 <button
                   type="button"
                   onClick={() =>
                     setDeeplinkHint(
-                      'В реальном приложении открывается «Госуслуги Биометрия» (esia://biometrics). Для проверки нажмите «Запросить регистрацию в ЕБС» выше.',
+                      'В реальном приложении открывается «Госуслуги Биометрия» (esia://biometrics). Для проверки нажмите «Проверить регистрацию в ЕБС» выше.',
                     )
                   }
                   className="w-full py-1.5 text-[12px] font-semibold text-[#0284C7] inline-flex items-center justify-center gap-1"
@@ -372,11 +386,6 @@ export function GuidePage() {
               </div>
             </div>
           )}
-
-          {/* Reassurance mint pill */}
-          <div className="rounded-[16px] bg-gradient-mint-ice px-4 py-2.5 text-[12px] font-semibold text-[#0A2E1A] leading-4">
-            Улыбаться не обязательно — достаточно посмотреть в камеру · 2 мин
-          </div>
 
           {/* Step 3: First Payment */}
           {guide.steps[2] && (

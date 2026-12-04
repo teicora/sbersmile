@@ -13,6 +13,28 @@ interface PhoneInputProps {
   compact?: boolean;
 }
 
+function preparePhoneInput(
+  appended: string,
+  masked: { unmaskedValue: string },
+  flags?: { input?: boolean },
+): string {
+  const trimmed = appended.trim();
+  if (masked.unmaskedValue.length === 0 && trimmed.startsWith('+7')) {
+    return trimmed.slice(2).replace(/\D+/g, '').slice(0, 10);
+  }
+  const digitsOnly = appended.replace(/\D+/g, '');
+  if (!digitsOnly) return '';
+  if (masked.unmaskedValue.length === 0) {
+    if (digitsOnly.length >= 11 && (digitsOnly.startsWith('7') || digitsOnly.startsWith('8'))) {
+      return digitsOnly.slice(1, 11);
+    }
+    if (flags?.input && digitsOnly.length === 1 && (digitsOnly === '7' || digitsOnly === '8')) {
+      return '';
+    }
+  }
+  return digitsOnly;
+}
+
 export function PhoneInput({
   value,
   onChange,
@@ -54,23 +76,13 @@ export function PhoneInput({
         autoComplete={autoComplete}
         placeholder={placeholder}
         disabled={disabled}
-        prepare={(appended: string, masked: { unmaskedValue: string }) => {
-          const digitsOnly = appended.replace(/\D+/g, '');
-          if (!digitsOnly) return '';
-          if (masked.unmaskedValue.length === 0) {
-            // Strip leading 7 or 8 on paste ("+7914...", "8914...") or habitual first keystroke ("8")
-            if (digitsOnly.length >= 11 && (digitsOnly.startsWith('7') || digitsOnly.startsWith('8'))) {
-              return digitsOnly.slice(1, 11);
-            }
-            if (digitsOnly.length === 1 && (digitsOnly === '7' || digitsOnly === '8')) {
-              return '';
-            }
-          }
-          return digitsOnly;
-        }}
+        prepare={preparePhoneInput}
         onAccept={(unmaskedValue: string) => {
           const clean = String(unmaskedValue || '').replace(/\D+/g, '').slice(0, 10);
-          onChange(clean ? `+7${clean}` : '');
+          const nextValue = clean ? `+7${clean}` : '';
+          if (nextValue !== value) {
+            onChange(nextValue);
+          }
         }}
         className={`flex-1 min-w-0 bg-transparent px-3 text-[15px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] outline-none tracking-[0.01em] ${
           compact ? 'py-2.5' : 'py-3'

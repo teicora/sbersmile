@@ -9,11 +9,12 @@ import type {
   RewardsListResponse,
   StreakRescueResponse,
   TerminalPoint,
+  UserNotificationItem,
   UserSummary,
 } from '../types/api';
 import { normalizePhone } from '../utils/phone';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
 
 const KEYCLOAK_BASE =
   (import.meta.env.VITE_KEYCLOAK_URL as string | undefined) || '';
@@ -49,6 +50,7 @@ export function setAccessToken(token: string | null): void {
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
       localStorage.removeItem(REFRESH_STORAGE_KEY);
+      localStorage.removeItem(USERNAME_STORAGE_KEY);
     }
   } catch (err) {
     console.warn('Токен не сохранён в localStorage', err);
@@ -87,22 +89,40 @@ export function getStoredUsername(): string {
   }
 }
 
+function formatApiDetail(raw: unknown, status: number): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    const messages = raw
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item && typeof item.msg === 'string') {
+          return item.msg;
+        }
+        return null;
+      })
+      .filter((msg): msg is string => Boolean(msg));
+    if (messages.length > 0) {
+      return messages.join('; ');
+    }
+  }
+  return `Ошибка сервера (${status})`;
+}
+
 async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
     headers: {
       'Content-Type': 'application/json',
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
 
   if (!response.ok) {
-    let detail = `Ошибка сервера (${response.status})`;
-    const data = (await response.json().catch(() => null)) as { detail?: string } | null;
-    if (data?.detail) {
-      detail = data.detail;
-    }
+    const data = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = formatApiDetail(data?.detail, response.status);
     if (response.status === 401) {
       const canRenew = !retried && !path.startsWith('/auth/demo-login');
       if (canRenew && (await refreshSession())) {
@@ -249,12 +269,8 @@ export const api = {
       }),
     });
     if (!response.ok) {
-      let detail = `Ошибка сервера (${response.status})`;
-      const data = (await response.json().catch(() => null)) as { detail?: string } | null;
-      if (data?.detail) {
-        detail = data.detail;
-      }
-      throw new ApiError(response.status, detail);
+      const data = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+      throw new ApiError(response.status, formatApiDetail(data?.detail, response.status));
     }
     const data = (await response.json()) as RegisterResponse;
     if (data.access_token) {
@@ -369,6 +385,7 @@ export const api = {
       step: number;
       title: string;
       reward_luchiki: number;
+      promo_code: string | null;
       reached: boolean;
       claimed: boolean;
     }>;
@@ -382,6 +399,9 @@ export const api = {
     step: number,
   ): Promise<{
     step: number;
+    title: string;
+    promo_code: string;
+    user_reward_id: number;
     reward_luchiki: number;
     luchiki_balance: number;
     claimed_steps: number[];
@@ -389,6 +409,32 @@ export const api = {
     return request(`/users/${userId}/smile-path/claim`, {
       method: 'POST',
       body: JSON.stringify({ step }),
+    });
+  },
+
+  claimFamilyPiggy(userId: number): Promise<{
+    user_reward_id: number;
+    title: string;
+    promo_code: string;
+    luchiki_spent: number;
+    your_luchiki_spent: number;
+    piggy: {
+      goal_title: string;
+      goal_luchiki: number;
+      total_luchiki: number;
+      progress_pct: number;
+      remaining_luchiki: number;
+      invite_code: string;
+      members: Array<{
+        user_id: number | null;
+        name: string;
+        luchiki: number;
+        is_you: boolean;
+      }>;
+    };
+  }> {
+    return request(`/users/${userId}/family-piggy/claim`, {
+      method: 'POST',
     });
   },
 
@@ -548,6 +594,10 @@ export const api = {
     return request(`/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`, {
       method: 'DELETE',
     });
+  },
+
+  getNotifications(userId: number): Promise<UserNotificationItem[]> {
+    return request<UserNotificationItem[]>(`/users/${userId}/notifications`);
   },
 
   getBiometricsState(

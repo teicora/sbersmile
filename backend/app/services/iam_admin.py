@@ -86,23 +86,24 @@ def _admin_token(*, force_refresh: bool = False) -> str:
     return token
 
 
-def _find_user_by_username(token: str, username: str) -> dict | None:
+def _find_user_by_username(token: str, username: str) -> tuple[dict | None, str]:
     settings = get_settings()
     query = urllib.parse.quote(username)
-    status_code, payload = _request(
-        "GET",
-        f"{settings.KEYCLOAK_URL}/admin/realms/{settings.KEYCLOAK_REALM}/users?username={query}&exact=true",
-        token=token,
-    )
+    url = f"{settings.KEYCLOAK_URL}/admin/realms/{settings.KEYCLOAK_REALM}/users?username={query}&exact=true"
+    status_code, payload = _request("GET", url, token=token)
+    if status_code == 401:
+        token = _admin_token(force_refresh=True)
+        status_code, payload = _request("GET", url, token=token)
     if status_code != 200:
-        return None
-    return payload[0] if isinstance(payload, list) and payload else None
+        return None, token
+    return (payload[0] if isinstance(payload, list) and payload else None), token
 
 
 def _create_user_sync(phone: str, first_name: str, last_name: str, password: str) -> None:
     settings = get_settings()
     token = _admin_token()
-    if _find_user_by_username(token, phone) is not None:
+    existing_user, token = _find_user_by_username(token, phone)
+    if existing_user is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Пользователь с таким телефоном уже зарегистрирован",
@@ -137,7 +138,7 @@ def _create_user_sync(phone: str, first_name: str, last_name: str, password: str
 def _delete_user_sync(phone: str) -> None:
     settings = get_settings()
     token = _admin_token()
-    user = _find_user_by_username(token, phone)
+    user, token = _find_user_by_username(token, phone)
     if user is None:
         return
     url = f"{settings.KEYCLOAK_URL}/admin/realms/{settings.KEYCLOAK_REALM}/users/{user['id']}"

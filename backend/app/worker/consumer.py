@@ -10,10 +10,13 @@ from uuid import uuid4
 
 from redis.asyncio import Redis
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.charity import CharityFund
 from app.models.city import CityStat
+from app.models.processed_outbox import ProcessedOutboxEvent
 from app.models.user import User
 from app.services.gamification import evaluate_achievements
 from app.services.raffle import run_weekly_draw_if_due
@@ -64,7 +67,7 @@ def accumulate(deltas: dict, topic: str, aggregate_id: int, payload: dict) -> No
             deltas["city_charity"][payload["city_id"]] += amount
 
 
-async def apply_deltas(session: AsyncSession, deltas: dict) -> None:
+async def apply_deltas(session: AsyncSession, deltas: dict, *, commit: bool = True) -> None:
     for city_id, smiles in deltas["city_smiles"].items():
         await session.execute(
             update(CityStat)
@@ -89,10 +92,13 @@ async def apply_deltas(session: AsyncSession, deltas: dict) -> None:
             .values(total_charity_rub=CityStat.total_charity_rub + amount)
         )
 
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
-async def refresh_goal_progress(session: AsyncSession, city_ids: set[int]) -> None:
+async def refresh_goal_progress(
+    session: AsyncSession, city_ids: set[int], *, commit: bool = True
+) -> None:
     if not city_ids:
         return
     cities = list(
@@ -108,7 +114,45 @@ async def refresh_goal_progress(session: AsyncSession, city_ids: set[int]) -> No
             )
             if city.goal_progress_pct != pct:
                 city.goal_progress_pct = pct
-    await session.commit()
+    if commit:
+        await session.commit()
+
+
+async def _claim_outbox_keys(session: AsyncSession, keys: list[str]) -> set[str]:
+    if not keys:
+        return set()
+    dialect = session.get_bind().dialect.name
+    rows = [{"outbox_key": key} for key in keys]
+    if dialect == "postgresql":
+        stmt = (
+            pg_insert(ProcessedOutboxEvent)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["outbox_key"])
+            .returning(ProcessedOutboxEvent.outbox_key)
+        )
+        return set((await session.scalars(stmt)).all())
+    if dialect == "sqlite":
+        stmt = (
+            sqlite_insert(ProcessedOutboxEvent)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["outbox_key"])
+            .returning(ProcessedOutboxEvent.outbox_key)
+        )
+        return set((await session.scalars(stmt)).all())
+    existing = set(
+        (
+            await session.scalars(
+                select(ProcessedOutboxEvent.outbox_key).where(
+                    ProcessedOutboxEvent.outbox_key.in_(keys)
+                )
+            )
+        ).all()
+    )
+    fresh = [k for k in keys if k not in existing]
+    for k in fresh:
+        session.add(ProcessedOutboxEvent(outbox_key=k))
+    await session.flush()
+    return set(fresh)
 
 
 def _dedup_key(entry_id: str, fields: dict[str, str]) -> str:
@@ -120,27 +164,26 @@ def _dedup_key(entry_id: str, fields: dict[str, str]) -> str:
 
 async def handle_batch(redis: Redis, entries: list[tuple[str, dict[str, str]]]) -> None:
     settings = get_worker_settings()
-    deltas = empty_deltas()
     ok_ids: list[str] = []
-    applied_entries: list[tuple[str, dict[str, str]]] = []
+    pending_items: list[tuple[str, dict[str, str], str, str, int, dict]] = []
     retried: list[tuple[str, dict[str, str]]] = []
     dead: list[tuple[str, dict[str, str]]] = []
     dedup_keys: list[str] = []
+    seen_keys: set[str] = set()
 
     for entry_id, fields in entries:
         topic = fields.get("topic", "")
         try:
             if topic in AGGREGATED_TOPICS:
                 key = _dedup_key(entry_id, fields)
-                if await redis.exists(key):
+                if key in seen_keys or await redis.exists(key):
                     logger.info("Событие %s (topic=%s) уже учтено, пропуск", entry_id, topic)
                     ok_ids.append(entry_id)
                     continue
                 payload = json.loads(fields.get("payload", "{}"))
                 aggregate_id = int(fields.get("aggregate_id", "0"))
-                accumulate(deltas, topic, aggregate_id, payload)
-                dedup_keys.append(key)
-                applied_entries.append((entry_id, fields))
+                seen_keys.add(key)
+                pending_items.append((entry_id, fields, key, topic, aggregate_id, payload))
             else:
                 ok_ids.append(entry_id)
         except Exception as exc:
@@ -158,17 +201,29 @@ async def handle_batch(redis: Redis, entries: list[tuple[str, dict[str, str]]]) 
                     entry_id, topic, settings.WORKER_RETRY_MAX_ATTEMPTS, exc,
                 )
 
-    if deltas["city_smiles"] or deltas["fund_charity"] or deltas["city_charity"]:
+    if pending_items:
         try:
             async with SessionLocal() as session:
-                await apply_deltas(session, deltas)
-                await refresh_goal_progress(session, set(deltas["city_smiles"].keys()))
-            for entry_id, _ in applied_entries:
+                claimed_keys = await _claim_outbox_keys(
+                    session, [item[2] for item in pending_items]
+                )
+                deltas = empty_deltas()
+                for _entry_id, _fields, key, topic, aggregate_id, payload in pending_items:
+                    if key in claimed_keys:
+                        accumulate(deltas, topic, aggregate_id, payload)
+                if deltas["city_smiles"] or deltas["fund_charity"] or deltas["city_charity"]:
+                    await apply_deltas(session, deltas, commit=False)
+                    await refresh_goal_progress(
+                        session, set(deltas["city_smiles"].keys()), commit=False
+                    )
+                await session.commit()
+            for entry_id, _fields, key, _topic, _agg_id, _payload in pending_items:
                 ok_ids.append(entry_id)
+                dedup_keys.append(key)
         except Exception as exc:
-            logger.warning("Ошибка применения батча к БД (%s записей): %s", len(applied_entries), exc)
+            logger.warning("Ошибка применения батча к БД (%s записей): %s", len(pending_items), exc)
             dedup_keys.clear()
-            for entry_id, fields in applied_entries:
+            for entry_id, fields, _key, _topic, _agg_id, _payload in pending_items:
                 attempt = int(fields.get("attempt", "0"))
                 if attempt + 1 < settings.WORKER_RETRY_MAX_ATTEMPTS:
                     retried.append((entry_id, {**fields, "attempt": str(attempt + 1)}))

@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,8 @@ from app.services.biometrics import (
 from app.services.gamification import get_user_or_404
 
 router = APIRouter(tags=["admin-panel"])
+
+MAX_PG_INT32 = 2_147_483_647
 
 
 @router.get("/admin/users", response_model=list[AdminUserRow], summary="Клиенты для админки")
@@ -105,7 +107,7 @@ async def overview(
     summary="Статус биометрии клиента",
 )
 async def biometrics_state(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     _admin: None = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:
@@ -119,7 +121,7 @@ async def biometrics_state(
     summary="Подать заявку в ЕБС (эмуляция Госуслуг)",
 )
 async def biometrics_request(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     _admin: None = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:
@@ -133,7 +135,7 @@ async def biometrics_request(
     summary="Подтвердить биометрию в ЕБС",
 )
 async def biometrics_confirm(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     _admin: None = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:
@@ -147,7 +149,7 @@ async def biometrics_confirm(
     summary="Отозвать биометрию",
 )
 async def biometrics_revoke(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=MAX_PG_INT32),
     _admin: None = Depends(require_staff),
     db: AsyncSession = Depends(get_db),
 ) -> BiometricStateResponse:

@@ -52,6 +52,8 @@ async def accept_analytics_event(
         )
 
     settings = get_settings()
+    if not settings.ANALYTICS_EVENTS_ENABLED:
+        return AnalyticsEventAccepted(accepted=False)
     token_user_id = None
     claims = await get_request_claims(request)
     if claims is not None:

@@ -510,7 +510,7 @@ async def _seed_stories(session: AsyncSession, *, demo_data: bool) -> None:
 
 
 async def _seed_achievements(session: AsyncSession) -> None:
-    achievements = [
+    desired_achievements = [
         Achievement(
             id=1,
             code="first_smile",
@@ -526,18 +526,18 @@ async def _seed_achievements(session: AsyncSession) -> None:
             id=2,
             code="frost_smile",
             title="Морозная улыбка (-30°C)",
-            description="Улыбнитесь на кассе в суровые зимние холода (участник HACK the ICE).",
+            description="Совершите 3 оплаты улыбкой в зимнем сезоне HACK the ICE.",
             icon_name="Snowflake",
             category="city",
-            target_value=1,
+            target_value=3,
             luchiki_reward=20,
             sort_order=2,
         ),
         Achievement(
             id=3,
             code="streak_5",
-            title="Серия 5 покупок",
-            description="Достигните стрика из 5 оплат улыбкой подряд без возврата к карте.",
+            title="Серия 5 недель",
+            description="Достигните стрика из 5 недель подряд с оплатой улыбкой.",
             icon_name="Flame",
             category="streak",
             target_value=5,
@@ -578,7 +578,21 @@ async def _seed_achievements(session: AsyncSession) -> None:
             sort_order=6,
         ),
     ]
-    session.add_all(achievements)
+    existing_by_code = {
+        a.code: a for a in (await session.scalars(select(Achievement))).all()
+    }
+    for item in desired_achievements:
+        existing = existing_by_code.get(item.code)
+        if existing is None:
+            session.add(item)
+        else:
+            existing.title = item.title
+            existing.description = item.description
+            existing.icon_name = item.icon_name
+            existing.category = item.category
+            existing.target_value = item.target_value
+            existing.luchiki_reward = item.luchiki_reward
+            existing.sort_order = item.sort_order
     await session.flush()
 
 
@@ -603,13 +617,12 @@ def _reset_demo_progress(*users: User) -> None:
 
 async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> None:
     now = datetime.now(timezone.utc)
-    period = now.strftime("%Y-%m")
+    period = now.astimezone(MOSCOW_TZ).strftime("%Y-%m")
 
     if await session.scalar(select(Terminal.id).limit(1)) is None:
         await _seed_reference_data(session, demo_data=demo_data)
     await _seed_rewards(session)
-    if await session.scalar(select(Achievement.id).limit(1)) is None:
-        await _seed_achievements(session)
+    await _seed_achievements(session)
     await _seed_stories(session, demo_data=demo_data)
     await session.flush()
 
@@ -630,6 +643,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
         biometrics_status="active",
         onboarding_branch="existing_bio",
         onboarding_completed=True,
+        onboarding_bonus_awarded=True,
         step_gosuslugi_biometry=True,
         step_sbol_linked=True,
         step_first_payment=True,
@@ -655,8 +669,8 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
         a11y_large_font=False,
         shield_notifications_enabled=True,
         shield_anti_spoofing_enabled=True,
-        last_smile_at=now - timedelta(days=1),
-        last_smile_date=(now - timedelta(days=1)).astimezone(MOSCOW_TZ).date(),
+        last_smile_at=now - timedelta(days=7),
+        last_smile_date=(now - timedelta(days=7)).astimezone(MOSCOW_TZ).date(),
     )
     elena = User(
         id=2,
@@ -725,7 +739,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
             charity_rounding_rub=Decimal("0.00"),
             missed_charity_rub=Decimal("5.00"),
             streak_status="unchanged",
-            created_at=now - timedelta(days=5),
+            created_at=now - timedelta(days=29),
         ),
         Transaction(
             user_id=1,
@@ -746,7 +760,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
             charity_rounding_rub=Decimal("9.00"),
             missed_charity_rub=Decimal("0.00"),
             streak_status="incremented",
-            created_at=now - timedelta(days=4),
+            created_at=now - timedelta(days=28),
         ),
         Transaction(
             user_id=1,
@@ -767,7 +781,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
             charity_rounding_rub=Decimal("7.00"),
             missed_charity_rub=Decimal("0.00"),
             streak_status="incremented",
-            created_at=now - timedelta(days=3),
+            created_at=now - timedelta(days=21),
         ),
         Transaction(
             user_id=1,
@@ -788,7 +802,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
             charity_rounding_rub=Decimal("9.00"),
             missed_charity_rub=Decimal("0.00"),
             streak_status="incremented",
-            created_at=now - timedelta(days=2),
+            created_at=now - timedelta(days=14),
         ),
         Transaction(
             user_id=1,
@@ -809,7 +823,7 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
             charity_rounding_rub=Decimal("9.00"),
             missed_charity_rub=Decimal("0.00"),
             streak_status="incremented",
-            created_at=now - timedelta(days=1),
+            created_at=now - timedelta(days=7),
         ),
     ]
     session.add_all(past_txs)
@@ -827,9 +841,9 @@ async def seed_database(session: AsyncSession, *, demo_data: bool = True) -> Non
         UserAchievement(
             user_id=1,
             achievement_id=2,
-            progress_value=1,
+            progress_value=3,
             unlocked=True,
-            unlocked_at=now - timedelta(days=3),
+            unlocked_at=now - timedelta(days=14),
         ),
         UserAchievement(user_id=1, achievement_id=3, progress_value=4, unlocked=False),
         UserAchievement(user_id=1, achievement_id=4, progress_value=34, unlocked=False),

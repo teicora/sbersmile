@@ -48,7 +48,6 @@ async def revoke_biometrics(db: AsyncSession, user: User) -> dict:
     user.biometrics_requested_at = None
     user.step_gosuslugi_biometry = False
     user.step_sbol_linked = False
-    user.onboarding_completed = False
     await db.commit()
     await db.refresh(user)
     return state(user)

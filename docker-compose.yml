@@ -104,11 +104,21 @@ services:
     restart: "no"
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-sbersmile}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sbersmile}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sbersmile}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?задайте CLICKHOUSE_PASSWORD}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
-    command: sh -c "alembic upgrade head && python scripts/seed.py"
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_KEYS_FILE: /var/lib/sbersmile/vapid.json
+    volumes:
+      - vapid_data:/var/lib/sbersmile
+    command: sh -c "alembic upgrade head && python scripts/seed.py && python scripts/seed_analytics.py && python scripts/generate_vapid.py --ensure"
     depends_on:
       postgres:
+        condition: service_healthy
+      clickhouse:
         condition: service_healthy
 
   backend:
@@ -143,9 +153,12 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?задайте KEYCLOAK_ADMIN_PASSWORD}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_KEYS_FILE: /var/lib/sbersmile/vapid.json
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:hello@sbersmile.demo}
-      EBS_VERIFICATION_SECONDS: ${EBS_VERIFICATION_SECONDS:-12}
+      EBS_VERIFICATION_SECONDS: ${EBS_VERIFICATION_SECONDS:-5}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://sbersmile.dggz.tech,https://localhost,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174}
+    volumes:
+      - vapid_data:/var/lib/sbersmile:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -215,7 +228,10 @@ services:
         condition: service_healthy
 
   lb:
-    image: nginx:alpine
+    build:
+      context: ./monitoring/nginx
+      dockerfile: Dockerfile
+    image: sbersmile-lb:prod
     restart: unless-stopped
     ports:
       - "80:80"
@@ -260,8 +276,11 @@ services:
         VITE_KEYCLOAK_CLIENT_ID: pwa
         VITE_DEMO_PASSWORD: ${DEMO_PASSWORD:-}
         VITE_DEMO_PHONE: ${DEMO_PHONE:-+79140000001}
+        VITE_YANDEX_MAPS_API_KEY: ${VITE_YANDEX_MAPS_API_KEY:-}
     image: sbersmile-frontend:prod
     restart: unless-stopped
+    environment:
+      VITE_YANDEX_MAPS_API_KEY: ${VITE_YANDEX_MAPS_API_KEY:-}
     ports:
       - "5173:80"
     depends_on:
@@ -329,3 +348,4 @@ volumes:
   prometheus_data:
   certbot_conf:
   certbot_www:
+  vapid_data:

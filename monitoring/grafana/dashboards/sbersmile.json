@@ -8,7 +8,7 @@
   "schemaVersion": 39,
   "refresh": "1m",
   "time": {
-    "from": "now-7d",
+    "from": "now-30d",
     "to": "now"
   },
   "panels": [
@@ -30,13 +30,26 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('month', created_at) AS time, COUNT(DISTINCT user_id) AS mau FROM transactions WHERE created_at > now() - interval '6 months' GROUP BY 1 ORDER BY 1",
+          "rawSql": "WITH weeks AS (SELECT generate_series(date_trunc('day', now()) - interval '175 days', date_trunc('day', now()), interval '7 days') AS time) SELECT w.time, COUNT(DISTINCT t.user_id) AS mau FROM weeks w LEFT JOIN analytics_transactions_all t ON t.created_at > w.time - interval '30 days' AND t.created_at <= w.time + interval '1 day' GROUP BY w.time ORDER BY w.time",
           "format": "time_series"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -59,7 +72,7 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('day', created_at) AS time, COUNT(DISTINCT user_id) AS dau FROM transactions WHERE created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, COUNT(DISTINCT user_id) AS dau FROM analytics_transactions_all WHERE created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
           "format": "time_series"
         }
       ],
@@ -92,7 +105,7 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('day', created_at) AS time, method, COUNT(*) AS cnt FROM transactions WHERE created_at > now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, method, COUNT(*) AS cnt FROM analytics_transactions_all WHERE created_at > now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1",
           "format": "time_series"
         }
       ],
@@ -125,10 +138,31 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "WITH first_op AS (SELECT user_id, date_trunc('week', MIN(created_at)) AS cohort_week FROM transactions GROUP BY 1), activity AS (SELECT t.user_id, date_trunc('week', t.created_at) AS act_week FROM transactions t GROUP BY 1, 2), cohort_size AS (SELECT cohort_week, COUNT(*) AS users FROM first_op GROUP BY 1), ret AS (SELECT f.cohort_week, FLOOR(EXTRACT(EPOCH FROM (a.act_week - f.cohort_week)) / 604800)::int AS week_no, COUNT(DISTINCT a.user_id) AS retained FROM first_op f JOIN activity a ON a.user_id = f.user_id AND a.act_week >= f.cohort_week GROUP BY 1, 2) SELECT c.cohort_week AS \"Когорта\", c.users AS \"Размер\", COALESCE(MAX(CASE WHEN r.week_no = 0 THEN r.retained END), 0)::float / c.users AS \"Неделя 0\", COALESCE(MAX(CASE WHEN r.week_no = 1 THEN r.retained END), 0)::float / c.users AS \"Неделя 1\", COALESCE(MAX(CASE WHEN r.week_no = 2 THEN r.retained END), 0)::float / c.users AS \"Неделя 2\", COALESCE(MAX(CASE WHEN r.week_no = 3 THEN r.retained END), 0)::float / c.users AS \"Неделя 3\", COALESCE(MAX(CASE WHEN r.week_no = 4 THEN r.retained END), 0)::float / c.users AS \"Неделя 4\" FROM cohort_size c LEFT JOIN ret r ON r.cohort_week = c.cohort_week GROUP BY 1, 2 ORDER BY 1 DESC LIMIT 12",
+          "rawSql": "WITH first_op AS (SELECT user_id, date_trunc('week', MIN(created_at)) AS cohort_week FROM analytics_transactions_all GROUP BY 1), activity AS (SELECT t.user_id, date_trunc('week', t.created_at) AS act_week FROM analytics_transactions_all t GROUP BY 1, 2), cohort_size AS (SELECT cohort_week, COUNT(*) AS users FROM first_op GROUP BY 1), ret AS (SELECT f.cohort_week, FLOOR(EXTRACT(EPOCH FROM (a.act_week - f.cohort_week)) / 604800)::int AS week_no, COUNT(DISTINCT a.user_id) AS retained FROM first_op f JOIN activity a ON a.user_id = f.user_id AND a.act_week >= f.cohort_week GROUP BY 1, 2) SELECT c.cohort_week AS \"Когорта\", c.users AS \"Размер\", COALESCE(MAX(CASE WHEN r.week_no = 0 THEN r.retained END), 0)::float / c.users AS \"Неделя 0\", CASE WHEN c.cohort_week + interval '1 week' <= date_trunc('week', now()) THEN COALESCE(MAX(CASE WHEN r.week_no = 1 THEN r.retained END), 0)::float / c.users END AS \"Неделя 1\", CASE WHEN c.cohort_week + interval '2 weeks' <= date_trunc('week', now()) THEN COALESCE(MAX(CASE WHEN r.week_no = 2 THEN r.retained END), 0)::float / c.users END AS \"Неделя 2\", CASE WHEN c.cohort_week + interval '3 weeks' <= date_trunc('week', now()) THEN COALESCE(MAX(CASE WHEN r.week_no = 3 THEN r.retained END), 0)::float / c.users END AS \"Неделя 3\", CASE WHEN c.cohort_week + interval '4 weeks' <= date_trunc('week', now()) THEN COALESCE(MAX(CASE WHEN r.week_no = 4 THEN r.retained END), 0)::float / c.users END AS \"Неделя 4\" FROM cohort_size c LEFT JOIN ret r ON r.cohort_week = c.cohort_week GROUP BY 1, 2 ORDER BY 1 DESC LIMIT 12",
           "format": "table"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^Неделя [0-4]$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 5,
@@ -148,7 +182,7 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('day', created_at) AS time, ROUND(100.0 * COUNT(*) FILTER (WHERE method = 'smile') / NULLIF(COUNT(*), 0), 1) AS smile_pct FROM transactions WHERE created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, ROUND(100.0 * COUNT(*) FILTER (WHERE method = 'smile') / NULLIF(COUNT(*), 0), 1) AS smile_pct FROM analytics_transactions_all WHERE created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
           "format": "time_series"
         }
       ],
@@ -179,7 +213,7 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(luchiki_earned) AS luchiki FROM transactions WHERE method = 'smile' AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(luchiki_earned) AS luchiki FROM analytics_transactions_all WHERE method = 'smile' AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
           "format": "time_series"
         }
       ],
@@ -208,7 +242,7 @@
       "targets": [
         {
           "refId": "A",
-          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(charity_rounding_rub) AS rub FROM transactions WHERE charity_rounding_rub > 0 AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(charity_rounding_rub) AS rub FROM analytics_transactions_all WHERE charity_rounding_rub > 0 AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1",
           "format": "time_series"
         }
       ],

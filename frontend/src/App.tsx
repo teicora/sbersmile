@@ -8,6 +8,7 @@ import { GuidePage } from './pages/GuidePage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { MapPage } from './pages/MapPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { PathPage } from './pages/PathPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -22,6 +23,7 @@ const PAGE_NAMES: Record<string, string> = {
   '/rewards': 'rewards',
   '/profile': 'profile',
   '/settings': 'settings',
+  '/notifications': 'notifications',
   '/guide': 'guide',
   '/onboarding': 'onboarding',
 };
@@ -58,6 +60,7 @@ function AuthenticatedApp() {
 
   return (
     <>
+      <AnalyticsTracker />
       <MobileShell>
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -67,6 +70,7 @@ function AuthenticatedApp() {
           <Route path="/rewards" element={<RewardsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/guide" element={<GuidePage />} />
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -80,7 +84,6 @@ function AuthenticatedApp() {
 export default function App() {
   return (
     <AppProvider>
-      <AnalyticsTracker />
       <AuthenticatedApp />
     </AppProvider>
   );

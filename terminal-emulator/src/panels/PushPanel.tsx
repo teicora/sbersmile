@@ -15,6 +15,7 @@ interface Props {
   users: AdminUser[];
   selectedUserId: number | null;
   onSent: () => void;
+  onUnauthorized: (error: unknown) => void;
 }
 
 const TEMPLATES = [
@@ -38,7 +39,7 @@ const TEMPLATES = [
   },
 ];
 
-export function PushPanel({ token, users, selectedUserId, onSent }: Props) {
+export function PushPanel({ token, users, selectedUserId, onSent, onUnauthorized }: Props) {
   const [recipient, setRecipient] = useState<'all' | number>('all');
   const [title, setTitle] = useState(TEMPLATES[0].title);
   const [body, setBody] = useState(TEMPLATES[0].body);
@@ -55,10 +56,11 @@ export function PushPanel({ token, users, selectedUserId, onSent }: Props) {
     if (!token) return;
     try {
       setStats(await adminApi.pushStats(token));
-    } catch {
+    } catch (err) {
+      onUnauthorized(err);
       setStats([]);
     }
-  }, [token]);
+  }, [token, onUnauthorized]);
 
   useEffect(() => {
     void loadStats();
@@ -114,6 +116,7 @@ export function PushPanel({ token, users, selectedUserId, onSent }: Props) {
       await loadStats();
       onSent();
     } catch (sendError) {
+      onUnauthorized(sendError);
       setError(
         sendError instanceof Error ? sendError.message : 'Не удалось отправить уведомление',
       );

@@ -1,12 +1,23 @@
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
+
 class LuchikiLedger(Base):
 
     __tablename__ = "luchiki_ledger"
+    __table_args__ = (
+        Index("uq_luchiki_ledger_reason_ref", "reason", "ref_id", unique=True),
+        Index(
+            "uq_luchiki_ledger_onboarding_user",
+            "user_id",
+            unique=True,
+            sqlite_where=text("reason = 'onboarding'"),
+            postgresql_where=text("reason = 'onboarding'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(

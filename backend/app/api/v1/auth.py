@@ -1,14 +1,15 @@
-from datetime import datetime, timezone
+from datetime import datetime
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.rate_limit import check_ip_or_user_rate_limit_factory
 from app.core.config import get_settings
+from app.core.constants import MOSCOW_TZ
 from app.core.phone import normalize_phone
 from app.core.security import (
     create_dev_token,
@@ -30,7 +31,7 @@ router = APIRouter(tags=["auth"])
 
 class DemoLoginRequest(BaseModel):
 
-    user_id: int = 1
+    user_id: int = Field(default=1, ge=1, le=2_147_483_647)
 
 class TokenResponse(BaseModel):
 
@@ -55,6 +56,14 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=72)
     first_name: str = Field(min_length=1, max_length=60)
     last_name: str = Field(default="", max_length=60)
+
+    @field_validator("first_name")
+    @classmethod
+    def validate_first_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Укажите имя")
+        return cleaned
 
 class RegisterResponse(BaseModel):
 
@@ -135,17 +144,19 @@ async def register(
         avatar_initials=(payload.first_name.strip()[:1] or "Н").upper(),
         city_code="yakutsk",
         biometrics_status="none",
-        charity_monthly_period=datetime.now(timezone.utc).strftime("%Y-%m"),
+        charity_monthly_period=datetime.now(MOSCOW_TZ).strftime("%Y-%m"),
     )
     db.add(user)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        try:
-            await delete_iam_user(phone)
-        except Exception as exc:
-            logger.warning("Не удалось откатить пользователя IAM (%s): %s", phone, exc)
+        existing_after = await db.scalar(select(User.id).where(User.phone == phone))
+        if existing_after is None:
+            try:
+                await delete_iam_user(phone)
+            except Exception as exc:
+                logger.warning("Не удалось откатить пользователя IAM (%s): %s", phone, exc)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Пользователь с таким телефоном уже зарегистрирован",

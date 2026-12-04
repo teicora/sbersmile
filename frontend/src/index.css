@@ -28,17 +28,20 @@
 }
 
 :root {
-  --brand-primary: #08a652;
-  --brand-dark: #067a3c;
-  --brand-vibrant: #10d876;
-  --brand-mint: #7ce8c8;
-  --brand-ice: #cbeff7;
-  --brand-ink: #0a2e1a;
-  --surface-canvas: #f4f7f9;
+  --brand-primary: #159e4c;
+  --brand-dark: #0e7a3a;
+  --brand-vibrant: #1ec663;
+  --brand-mint: #dff3e8;
+  --brand-ice: #e3f3fa;
+  --brand-ink: #0f291a;
+  --surface-canvas: #f2f4f7;
   --surface-card: #ffffff;
-  --border-default: #e6edf3;
-  --gold-primary: #ffb800;
-  --gold-deep: #ff8a00;
+  --surface-subtle: #f6f8fa;
+  --border-default: rgba(16, 24, 40, 0.07);
+  --text-primary: #101828;
+  --text-secondary: #526071;
+  --gold-primary: #f59e0b;
+  --gold-deep: #d97706;
 }
 
 @layer base {
@@ -46,48 +49,110 @@
     font-family: 'SB Sans Text', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
       sans-serif;
     background-color: var(--surface-canvas);
-    color: #0f172a;
+    color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
   }
 
   body {
     margin: 0;
     min-height: 100dvh;
     background-color: var(--surface-canvas);
-    color: #0f172a;
-    letter-spacing: -0.015em;
+    color: var(--text-primary);
+    letter-spacing: -0.012em;
+  }
+
+  button,
+  a,
+  [role='button'],
+  [role='switch'] {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  [role='button']:focus-visible,
+  [role='switch']:focus-visible {
+    outline: 2px solid #159e4c;
+    outline-offset: 2px;
   }
 }
 
 .bg-gradient-brand {
-  background: linear-gradient(135deg, #08a652 0%, #10d876 100%);
+  background: linear-gradient(150deg, #0d522f 0%, #10733f 54%, #15944c 100%);
 }
 
 .bg-gradient-mint-ice {
-  background: linear-gradient(180deg, #10d876 0%, #7ce8c8 50%, #cbeff7 100%);
+  background: linear-gradient(155deg, #eaf6ef 0%, #e4f4f1 100%);
 }
 
 .bg-gradient-ice-freeze {
-  background: linear-gradient(115deg, #0284c7 0%, #38bdf8 48%, #7ce8c8 100%);
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
 }
 
 .bg-gradient-gold-cta {
-  background: linear-gradient(90deg, #ffd233 0%, #ff8a00 100%);
+  background: linear-gradient(180deg, #ffd43b 0%, #f5b301 100%);
 }
 
 .bg-gradient-dark-raffle {
-  background: linear-gradient(140deg, #0b131e 0%, #14263c 55%, #0b2a22 100%);
+  background: linear-gradient(155deg, #111827 0%, #162332 58%, #102620 100%);
 }
 
 .bg-gradient-path-night {
-  background: linear-gradient(180deg, #071912 0%, #0b261b 55%, #081e15 100%);
+  background: radial-gradient(circle at 80% 10%, rgba(56, 189, 248, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 20% 24%, rgba(16, 216, 118, 0.14) 0%, transparent 50%),
+    linear-gradient(180deg, #071923 0%, #0b2920 52%, #071c15 100%);
+}
+
+@keyframes path-twinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes path-snowfall {
+  0% {
+    transform: translate3d(0, -12px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(12px, 460px, 0);
+    opacity: 0;
+  }
+}
+
+.animate-path-twinkle {
+  animation: path-twinkle 2.8s ease-in-out infinite;
+}
+
+.animate-path-snow {
+  animation: path-snowfall linear infinite;
 }
 
 .sber-card {
   background-color: #ffffff;
-  border: 1px solid rgba(230, 237, 243, 0.9);
+  border: 1px solid rgba(16, 24, 40, 0.06);
   border-radius: 20px;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03), 0 4px 14px rgba(16, 24, 40, 0.025);
+}
+
+.sber-grouped {
+  background-color: #ffffff;
+  border: 1px solid rgba(16, 24, 40, 0.06);
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03), 0 4px 14px rgba(16, 24, 40, 0.025);
+  overflow: hidden;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -96,17 +161,6 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-.leaflet-container {
-  font-family: inherit;
-  background: #eaf1f6;
-}
-
-.sber-leaflet-marker,
-.sber-leaflet-user {
-  background: transparent;
-  border: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

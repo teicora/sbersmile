@@ -1,7 +1,10 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.rate_limit import check_rate_limit_factory
 from app.core.security import get_current_user, require_staff
 from app.db.session import get_db
 from app.models.push import PushSubscription
@@ -13,9 +16,11 @@ from app.schemas.push import (
     PushSendRequest,
     PushSendResponse,
     VapidKeyResponse,
+    is_safe_push_endpoint,
 )
 from app.services.push import (
     push_enabled,
+    record_and_broadcast_push,
     remove_subscription,
     save_subscription,
     send_to_all,
@@ -32,7 +37,12 @@ async def get_vapid_key() -> VapidKeyResponse:
     return VapidKeyResponse(public_key=vapid_public_key(), enabled=push_enabled())
 
 
-@router.post("/push/subscribe", response_model=PushSubscribeResponse, summary="Подписаться на push")
+@router.post(
+    "/push/subscribe",
+    response_model=PushSubscribeResponse,
+    summary="Подписаться на push",
+    dependencies=[Depends(check_rate_limit_factory("push_subscribe"))],
+)
 async def subscribe(
     payload: PushSubscribeRequest,
     request: Request,
@@ -43,6 +53,12 @@ async def subscribe(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Push-уведомления не настроены: не заданы VAPID-ключи",
+        )
+    safe = await asyncio.to_thread(is_safe_push_endpoint, payload.endpoint, require_dns=False)
+    if not safe:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Недопустимый адрес push-подписки: требуется публичный HTTPS URL",
         )
     await save_subscription(
         db,
@@ -94,4 +110,5 @@ async def send_push(
         result = await send_to_all(db, payload.title, payload.body, payload.url)
     else:
         result = await send_to_user(db, payload.user_id, payload.title, payload.body, payload.url)
+    await record_and_broadcast_push(db, payload.user_id, payload.title, payload.body, payload.url)
     return PushSendResponse(**result)

@@ -16,17 +16,18 @@ export function SettingToggleRow({
   return (
     <div className="sber-card px-4 py-3.5 flex items-center justify-between gap-3">
       <div className="min-w-0">
-        <p className="text-[14px] font-semibold text-[#0F172A] leading-5">{title}</p>
-        <p className="text-[12px] text-[#64748B] leading-4 mt-0.5">{subtitle}</p>
+        <p className="text-[14.5px] font-semibold text-[#101828] leading-5">{title}</p>
+        <p className="text-[12.5px] text-[#526071] leading-4 mt-0.5">{subtitle}</p>
       </div>
       <button
         type="button"
         role="switch"
+        aria-label={title}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative w-[50px] h-[30px] rounded-full transition-colors duration-150 shrink-0 disabled:opacity-50 ${
-          checked ? 'bg-[#08A652]' : 'bg-[#E2E8F0]'
+          checked ? 'bg-[#159E4C]' : 'bg-[#D0D7E0]'
         }`}
       >
         <span

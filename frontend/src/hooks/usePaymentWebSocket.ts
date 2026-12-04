@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../services/api';
+import { API_BASE, ApiError, api, keycloakAuth } from '../services/api';
 import type { PaymentProcessedPayload, WSEvent } from '../types/api';
+
+function resolveWsOrigin(): string {
+  if (/^https?:\/\//i.test(API_BASE)) {
+    const parsed = new URL(API_BASE);
+    const protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${parsed.host}`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}`;
+}
 
 export type WSConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
 
@@ -9,6 +19,7 @@ interface UsePaymentWebSocketOptions {
   onStreakUpdated?: (payload?: Record<string, unknown>) => void;
   onAchievementUnlocked?: (payload?: Record<string, unknown>) => void;
   onRaffleWon?: (payload?: Record<string, unknown>) => void;
+  onPushNotification?: (payload?: Record<string, unknown>) => void;
 }
 
 export function usePaymentWebSocket(
@@ -21,13 +32,21 @@ export function usePaymentWebSocket(
   const onStreakRef = useRef(options?.onStreakUpdated);
   const onAchievementRef = useRef(options?.onAchievementUnlocked);
   const onRaffleRef = useRef(options?.onRaffleWon);
+  const onPushRef = useRef(options?.onPushNotification);
 
   useEffect(() => {
     onPaymentRef.current = options?.onPaymentProcessed;
     onStreakRef.current = options?.onStreakUpdated;
     onAchievementRef.current = options?.onAchievementUnlocked;
     onRaffleRef.current = options?.onRaffleWon;
-  }, [options?.onPaymentProcessed, options?.onStreakUpdated, options?.onAchievementUnlocked, options?.onRaffleWon]);
+    onPushRef.current = options?.onPushNotification;
+  }, [
+    options?.onPaymentProcessed,
+    options?.onStreakUpdated,
+    options?.onAchievementUnlocked,
+    options?.onRaffleWon,
+    options?.onPushNotification,
+  ]);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -47,13 +66,16 @@ export function usePaymentWebSocket(
       try {
         const ticket = await api.requestWsTicket();
         if (disposed) return;
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}/ws/${userId}?ticket=${encodeURIComponent(ticket)}`;
+        const wsUrl = `${resolveWsOrigin()}/ws/${userId}?ticket=${encodeURIComponent(ticket)}`;
         socket = new WebSocket(wsUrl);
-      } catch {
+      } catch (err) {
         if (!disposed) {
+          if (err instanceof ApiError && err.status === 401 && !keycloakAuth.enabled()) {
+            return;
+          }
+          const delay = Math.min(15000, 1000 * 2 ** attempt);
           attempt += 1;
-          reconnectTimer = window.setTimeout(connect, 2000);
+          reconnectTimer = window.setTimeout(connect, delay);
         }
         return;
       }
@@ -81,6 +103,8 @@ export function usePaymentWebSocket(
             onAchievementRef.current?.(data.payload);
           } else if (data.event === 'raffle_won') {
             onRaffleRef.current?.(data.payload);
+          } else if (data.event === 'push_notification') {
+            onPushRef.current?.(data.payload);
           }
         } catch (err) {
           console.warn('Получен некорректный WS-кадр', event.data, err);

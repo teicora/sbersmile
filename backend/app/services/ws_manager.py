@@ -90,6 +90,7 @@ class RedisConnectionManager(BaseConnectionManager):
         self._pubsub_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._closing = False
+        self._subscribed = False
 
     async def start(self) -> None:
         self._closing = False
@@ -138,12 +139,15 @@ class RedisConnectionManager(BaseConnectionManager):
         while not self._closing:
             pubsub = None
             try:
-                if self._redis is None:
-                    redis = Redis.from_url(get_settings().REDIS_URL, decode_responses=True)
-                    await redis.ping()
-                    self._redis = redis
-                pubsub = self._redis.pubsub()
+                async with self._lock:
+                    if self._redis is None:
+                        redis = Redis.from_url(get_settings().REDIS_URL, decode_responses=True)
+                        await redis.ping()
+                        self._redis = redis
+                    current_redis = self._redis
+                pubsub = current_redis.pubsub()
                 await pubsub.psubscribe("events:user:*")
+                self._subscribed = True
                 WS_REDIS_MODE.set(1)
                 backoff = 1.0
                 async for message in pubsub.listen():
@@ -159,10 +163,12 @@ class RedisConnectionManager(BaseConnectionManager):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._subscribed = False
                 WS_REDIS_MODE.set(0)
                 logger.warning("Redis pub/sub слушатель оборвался (%s), повтор через %.1f с", exc, backoff)
-                old_redis = self._redis
-                self._redis = None
+                async with self._lock:
+                    old_redis = self._redis
+                    self._redis = None
                 if old_redis is not None:
                     try:
                         await old_redis.aclose()
@@ -171,6 +177,7 @@ class RedisConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 15.0)
             finally:
+                self._subscribed = False
                 if pubsub is not None:
                     try:
                         await pubsub.aclose()
@@ -180,7 +187,7 @@ class RedisConnectionManager(BaseConnectionManager):
     async def send_event(self, user_id: int, event: str, payload: dict[str, Any]) -> None:
         raw_message = json.dumps(_envelope(user_id, event, payload))
         redis = await self._ensure_redis()
-        if redis is not None:
+        if redis is not None and self._subscribed:
             try:
                 await redis.publish(_channel(user_id), raw_message)
                 return

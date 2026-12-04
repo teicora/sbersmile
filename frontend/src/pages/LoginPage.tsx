@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { PhoneInput } from '../components/ui/PhoneInput';
 import { SberButton } from '../components/ui/SberButton';
 import { SberKot } from '../components/ui/SberKot';
@@ -83,26 +84,26 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-[#F4F7F9] text-[#0F172A] flex flex-col items-center justify-center px-5 py-8">
+    <div className="min-h-dvh bg-[#F2F4F7] text-[#101828] flex flex-col items-center justify-center px-5 py-8">
       <div className="w-full max-w-[390px] space-y-5">
         <div className="text-center space-y-1.5">
           <SberKot mood="happy" className="w-20 h-20 mx-auto" />
-          <h1 className="text-[24px] font-bold tracking-tight">СберУлыбка</h1>
-          <p className="text-[13px] text-[#64748B]">
-            Копите Лучики за оплату улыбкой и делайте добрые дела
+          <h1 className="text-[24px] font-bold tracking-tight text-[#101828]">СберУлыбка</h1>
+          <p className="text-[13.5px] text-[#526071] leading-5">
+            Копите Лучики за оплату улыбкой и помогайте фондам
           </p>
         </div>
 
-        <div className="grid grid-cols-2 bg-white rounded-2xl p-1 border border-[#E6EDF3]">
+        <div className="grid grid-cols-2 bg-[#E5E9EF] rounded-[14px] p-1">
           {(['login', 'register'] as Tab[]).map((value) => (
             <button
               key={value}
               type="button"
               onClick={() => switchTab(value)}
-              className={`rounded-xl py-2.5 text-[13px] font-semibold transition ${
+              className={`rounded-[10px] py-2 text-[13.5px] font-semibold transition-all ${
                 tab === value
-                  ? 'bg-[#08A652] text-white'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'bg-white text-[#101828] shadow-sm'
+                  : 'text-[#526071] hover:text-[#101828]'
               }`}
             >
               {value === 'login' ? 'Вход' : 'Регистрация'}
@@ -111,7 +112,7 @@ export function LoginPage() {
         </div>
 
         {tab === 'login' ? (
-          <form onSubmit={handleLogin} className="sber-card p-5 space-y-3.5">
+          <form key="login" onSubmit={handleLogin} className="sber-card p-5 space-y-3.5">
             <label className="block">
               <span className="text-[12px] font-medium text-[#64748B]">Телефон</span>
               <PhoneInput
@@ -154,7 +155,7 @@ export function LoginPage() {
             </SberButton>
           </form>
         ) : (
-          <form onSubmit={handleRegister} className="sber-card p-5 space-y-3">
+          <form key="register" onSubmit={handleRegister} className="sber-card p-5 space-y-3">
             <label className="block">
               <span className="text-[12px] font-medium text-[#64748B]">Телефон</span>
               <PhoneInput
@@ -237,24 +238,25 @@ export function LoginPage() {
           <button
             type="button"
             onClick={handleSberId}
-            className="w-full h-[50px] flex items-center justify-center gap-2.5 bg-white border border-[#E6EDF3] hover:border-[#08A652]/40 text-[#08A652] rounded-full text-[15px] font-semibold shadow-card-soft transition active:scale-[0.98]"
+            className="w-full min-h-[48px] flex items-center justify-center gap-2.5 bg-white border border-black/[0.08] hover:bg-[#F8FAFC] text-[#101828] rounded-[14px] text-[15px] font-semibold transition active:scale-[0.985]"
           >
-            <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#21A038] to-[#38BDF8] flex items-center justify-center shrink-0">
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="white">
+            <span className="w-6 h-6 rounded-full bg-[#159E4C] flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="white" aria-hidden="true">
                 <path d="M12 2C7 2 3.4 5.8 3.4 10.6c0 3.2 1.7 5.4 3.9 6.6l-1 4.8 5-3c.6.1 1.2.1 1.7.1 5 0 8.6-3.8 8.6-8.5C21.6 5.8 17 2 12 2zm.1 13.4c-3 0-5.4-2.4-5.4-5.3 0-3 2.4-5.3 5.4-5.3s5.4 2.4 5.4 5.3c0 2.9-2.4 5.3-5.4 5.3z" />
               </svg>
             </span>
             <span>{tab === 'login' ? 'Войти по СберID' : 'Зарегистрироваться по СберID'}</span>
           </button>
 
-          <SberButton variant="secondary" onClick={enterOfflineDemo}>
-            Сначала посмотреть призы и карту ›
+          <SberButton variant="ghost" onClick={enterOfflineDemo}>
+            <span>Посмотреть приложение без входа</span>
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
           </SberButton>
         </div>
 
-        <p className="text-[11px] text-[#64748B] text-center leading-4 px-2">
-          Продолжая, вы соглашаетесь с обработкой биометрических данных в государственной ЕБС.
-          Биометрия хранится в виде зашифрованного вектора — восстановить лицо из него невозможно.
+        <p className="text-[11.5px] text-[#526071] text-center leading-4 px-2">
+          Биометрия хранится в государственной ЕБС в виде зашифрованного вектора — восстановить
+          фотографию лица из него невозможно.
         </p>
       </div>
     </div>

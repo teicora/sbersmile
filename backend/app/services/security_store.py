@@ -33,11 +33,19 @@ class LocalSecurityStore:
             return None
         return entry[0]
 
+    MAX_COUNTERS = 4096
+
     async def incr_window(self, key: str, window_seconds: int) -> int:
         async with self._lock:
             now = time.monotonic()
-            if len(self._counters) > 1024:
-                self._counters = {k: v for k, v in self._counters.items() if v[1] > now}
+            if len(self._counters) >= self.MAX_COUNTERS:
+                expired = [k for k, v in self._counters.items() if v[1] <= now]
+                for k in expired:
+                    del self._counters[k]
+                overflow = len(self._counters) - (self.MAX_COUNTERS - 1)
+                if overflow > 0:
+                    for k in list(self._counters.keys())[:overflow]:
+                        del self._counters[k]
             current, deadline = self._counters.get(key, (0, 0.0))
             if deadline <= now:
                 current, deadline = 0, now + window_seconds

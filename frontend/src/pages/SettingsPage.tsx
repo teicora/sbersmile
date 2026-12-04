@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, BellOff, BellRing, ChevronRight, ShieldAlert, Trash2 } from 'lucide-react';
+import { Bell, BellOff, BellRing, ChevronLeft, ChevronRight, ShieldAlert, Trash2 } from 'lucide-react';
 import { Chip } from '../components/ui/Chip';
 import { SettingToggleRow } from '../components/ui/SettingToggleRow';
 import { useApp } from '../context/AppContext';
@@ -11,7 +11,6 @@ import {
   enablePush,
   notificationPermission,
   pushSupport,
-  sendLocalPreview,
 } from '../services/push';
 import type { UserSummary } from '../types/api';
 
@@ -29,7 +28,7 @@ export function SettingsPage() {
   const [paused, setPaused] = useState<boolean>(user?.biometrics_status === 'paused');
   const [pushState, setPushState] = useState<PushState>('loading');
   const [pushBusy, setPushBusy] = useState(false);
-  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+  const [pushError, setPushError] = useState<string | null>(null);
   const [streakReminder, setStreakReminder] = useState<boolean>(() => {
     try {
       return localStorage.getItem('sbersmile_v2_streak_reminder') !== 'false';
@@ -93,12 +92,15 @@ export function SettingsPage() {
   }, [offlineDemo, userId]);
 
   const handleLimitChange = async (limit: number) => {
+    const previous = pinlessLimit;
     setPinlessLimit(limit);
     if (offlineDemo) return;
     setSaving(true);
     try {
       await api.updateUserSettings(userId, { pinless_limit_rub: limit });
       await refreshDashboard();
+    } catch {
+      setPinlessLimit(previous);
     } finally {
       setSaving(false);
     }
@@ -123,25 +125,27 @@ export function SettingsPage() {
   const handleEnablePush = async () => {
     if (pushBusy) return;
     setPushBusy(true);
-    setPushStatusMsg(null);
+    setPushError(null);
     if (offlineDemo) {
       setPushState('subscribed');
-      setPushStatusMsg('Включено в демо-режиме');
       setPushBusy(false);
       return;
     }
     try {
-      await api.updateUserSettings(userId, { shield_notifications_enabled: true });
       const res = await enablePush();
-      setPushStatusMsg(res.message);
       if (res.ok) {
         setPushState('subscribed');
-      } else if (notificationPermission() === 'denied') {
-        setPushState('blocked');
+        await api.updateUserSettings(userId, { shield_notifications_enabled: true });
+        await refreshDashboard();
+      } else {
+        if (notificationPermission() === 'denied') {
+          setPushState('blocked');
+        } else {
+          setPushError(res.message);
+        }
       }
-      await refreshDashboard();
     } catch (err) {
-      setPushStatusMsg(err instanceof Error ? err.message : 'Не удалось подключить уведомления');
+      setPushError(err instanceof Error ? err.message : 'Не удалось подключить уведомления');
     } finally {
       setPushBusy(false);
     }
@@ -150,61 +154,62 @@ export function SettingsPage() {
   const handleDisablePush = async () => {
     if (pushBusy) return;
     setPushBusy(true);
-    setPushStatusMsg(null);
+    setPushError(null);
     if (offlineDemo) {
       setPushState('unsubscribed');
-      setPushStatusMsg('Уведомления отключены');
       setPushBusy(false);
       return;
     }
     try {
+      await disablePush();
       await api.updateUserSettings(userId, { shield_notifications_enabled: false });
-      const res = await disablePush();
-      setPushStatusMsg(res.message);
       setPushState('unsubscribed');
       await refreshDashboard();
     } catch (err) {
-      setPushStatusMsg(err instanceof Error ? err.message : 'Не удалось отключить уведомления');
+      setPushError(err instanceof Error ? err.message : 'Не удалось отключить уведомления');
     } finally {
       setPushBusy(false);
     }
   };
 
-  const handleTestPush = async () => {
-    try {
-      await sendLocalPreview(
-        'СберУлыбка · Проверка',
-        'Так придёт уведомление после оплаты улыбкой на кассе (+15 Лучиков)',
-      );
-      setPushStatusMsg('Тестовое уведомление отправлено');
-    } catch {
-      setPushStatusMsg('Браузер заблокировал локальное уведомление');
+  const handlePushToggle = (next: boolean) => {
+    if (next) {
+      void handleEnablePush();
+    } else {
+      void handleDisablePush();
     }
   };
 
   const handleReminderToggle = async (next: boolean) => {
+    const previous = streakReminder;
     setStreakReminder(next);
-    try {
-      localStorage.setItem('sbersmile_v2_streak_reminder', String(next));
-    } catch {
-      // ignore
+    if (offlineDemo) {
+      try {
+        localStorage.setItem('sbersmile_v2_streak_reminder', String(next));
+      } catch {
+      }
+      return;
     }
-    if (offlineDemo) return;
     try {
       await api.updateUserPreferences(userId, { streak_reminder_sunday: next });
+      try {
+        localStorage.setItem('sbersmile_v2_streak_reminder', String(next));
+      } catch {
+      }
     } catch {
-      return;
+      setStreakReminder(previous);
     }
   };
 
   const handleSelectCard = async (card: string) => {
+    const previous = selectedCard;
     setSelectedCard(card);
     setCardModalOpen(false);
     if (offlineDemo) return;
     try {
       await api.updateUserPreferences(userId, { selected_card_mask: card });
     } catch {
-      return;
+      setSelectedCard(previous);
     }
   };
 
@@ -215,6 +220,8 @@ export function SettingsPage() {
       await api.revokeBiometrics(userId);
       setRevokeConfirm(false);
       await refreshDashboard();
+    } catch {
+      setRevokeConfirm(false);
     } finally {
       setRevoking(false);
     }
@@ -225,22 +232,21 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-4 pt-3">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="px-3.5 py-1.5 rounded-full bg-white border border-[#E6EDF3] text-[13px] font-semibold text-[#08A652] active:scale-[0.97] transition"
+          aria-label="Назад"
+          className="w-10 h-10 rounded-full bg-white border border-black/[0.07] shadow-sm flex items-center justify-center text-[#101828] active:scale-[0.96] transition"
         >
-          ‹ Назад
+          <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
-        <h1 className="text-[17px] font-bold text-[#0F172A]">Настройки</h1>
-        <div className="w-[68px]" />
+        <h1 className="text-[17px] font-bold text-[#101828]">Настройки</h1>
+        <div className="w-10" />
       </div>
 
-      {/* Section: Оплата улыбкой */}
       <section className="space-y-2.5">
-        <h2 className="text-[12px] font-semibold text-[#64748B] px-1">Оплата улыбкой</h2>
+        <h2 className="text-[12.5px] font-semibold text-[#526071] px-1">Оплата улыбкой</h2>
 
         <div className="sber-card p-4 space-y-3">
           <div>
@@ -295,7 +301,7 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-2.5">
                 <p className="text-[13px] font-semibold text-[#0F172A]">
-                  Отключить биометрию? Её можно будет подключить снова в гайде.
+                  Отключить биометрию? Её можно будет подключить снова в разделе «Подключение оплаты улыбкой».
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -321,85 +327,84 @@ export function SettingsPage() {
         )}
       </section>
 
-      {/* Section: Уведомления (full 5-state Web Push) */}
+      {/* Section: Уведомления */}
       <section className="space-y-2.5">
-        <h2 className="text-[12px] font-semibold text-[#64748B] px-1">Уведомления</h2>
+        <h2 className="text-[12.5px] font-semibold text-[#526071] px-1">Уведомления</h2>
 
-        <div className="sber-card p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
+        <div className="sber-card px-4 py-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                   pushState === 'subscribed'
-                    ? 'bg-[#E6F9EE] text-[#08A652]'
+                    ? 'bg-[#EAF7EF] text-[#159E4C]'
                     : pushState === 'blocked'
                       ? 'bg-[#FEF2F2] text-[#DC2626]'
-                      : 'bg-[#F4F7F9] text-[#64748B]'
+                      : 'bg-[#F2F4F7] text-[#64748B]'
                 }`}
               >
                 {pushState === 'subscribed' ? (
-                  <BellRing className="w-4 h-4" />
+                  <BellRing className="w-[18px] h-[18px]" aria-hidden="true" />
                 ) : pushState === 'blocked' || pushState === 'unsupported' ? (
-                  <BellOff className="w-4 h-4" />
+                  <BellOff className="w-[18px] h-[18px]" aria-hidden="true" />
                 ) : (
-                  <Bell className="w-4 h-4" />
+                  <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
                 )}
               </div>
               <div className="min-w-0">
-                <p className="text-[14px] font-semibold text-[#0F172A]">Пуши после оплаты</p>
-                <p className="text-[12px] text-[#64748B] mt-0.5 leading-4">
-                  {pushState === 'loading' && 'Проверяем статус уведомлений…'}
-                  {pushState === 'subscribed' && 'Активны на этом устройстве'}
-                  {pushState === 'unsubscribed' && 'Мгновенное уведомление после улыбки на кассе'}
-                  {pushState === 'blocked' && 'Заблокированы в настройках браузера'}
-                  {pushState === 'unsupported' &&
-                    'Доступны только по HTTPS или на localhost в современном браузере'}
+                <p className="text-[14.5px] font-semibold text-[#101828] leading-5">
+                  Пуши после оплаты
+                </p>
+                <p className="text-[12.5px] text-[#526071] leading-4 mt-0.5">
+                  {pushBusy
+                    ? pushState === 'subscribed'
+                      ? 'Отключаем…'
+                      : 'Подключаем…'
+                    : pushState === 'loading'
+                      ? 'Проверяем статус…'
+                      : pushState === 'blocked'
+                        ? 'Заблокированы в настройках браузера'
+                        : pushState === 'unsupported'
+                          ? 'Доступны по HTTPS или на localhost'
+                          : 'Мгновенное уведомление после улыбки на кассе'}
                 </p>
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {pushState === 'unsubscribed' && (
+            {(pushState === 'subscribed' ||
+              pushState === 'unsubscribed' ||
+              pushState === 'loading') && (
               <button
                 type="button"
-                disabled={pushBusy}
-                onClick={() => void handleEnablePush()}
-                className="px-4 py-2 rounded-full bg-[#08A652] text-white text-[12px] font-bold active:scale-[0.97] transition"
+                role="switch"
+                aria-label="Пуши после оплаты"
+                aria-checked={pushState === 'subscribed'}
+                disabled={pushBusy || pushState === 'loading'}
+                onClick={() => handlePushToggle(pushState !== 'subscribed')}
+                className={`relative w-[50px] h-[30px] rounded-full transition-colors duration-150 shrink-0 disabled:opacity-50 ${
+                  pushState === 'subscribed' ? 'bg-[#159E4C]' : 'bg-[#D0D7E0]'
+                }`}
               >
-                {pushBusy ? 'Подключаем…' : 'Включить push'}
+                <span
+                  className={`absolute top-[3px] left-[3px] w-6 h-6 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                    pushState === 'subscribed' ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
               </button>
-            )}
-            {pushState === 'subscribed' && (
-              <>
-                <button
-                  type="button"
-                  disabled={pushBusy}
-                  onClick={() => void handleTestPush()}
-                  className="px-3.5 py-2 rounded-full bg-[#E6F9EE] text-[#067A3C] text-[12px] font-bold active:scale-[0.97] transition"
-                >
-                  Проверить уведомление
-                </button>
-                <button
-                  type="button"
-                  disabled={pushBusy}
-                  onClick={() => void handleDisablePush()}
-                  className="px-3.5 py-2 rounded-full bg-[#F1F5F9] text-[#475569] text-[12px] font-semibold"
-                >
-                  {pushBusy ? 'Отключаем…' : 'Отключить'}
-                </button>
-              </>
-            )}
-            {pushState === 'blocked' && (
-              <p className="text-[11px] text-[#B45309] inline-flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                Разрешите уведомления в иконке замка в адресной строке браузера
-              </p>
             )}
           </div>
 
-          {pushStatusMsg && (
-            <p className="text-[11px] font-medium text-[#067A3C]">{pushStatusMsg}</p>
+          {pushState === 'blocked' && (
+            <p className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11.5px] text-[#B45309] flex items-start gap-2 leading-4">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Разрешите уведомления в иконке замка в адресной строке браузера</span>
+            </p>
+          )}
+
+          {pushError && (
+            <p className="rounded-xl bg-[#FEF2F2] px-3 py-2 text-[12px] font-medium text-[#DC2626] leading-4">
+              {pushError}
+            </p>
           )}
         </div>
 
@@ -420,7 +425,9 @@ export function SettingsPage() {
             <p className="font-semibold text-[#0F172A] truncate">
               {user?.full_name ?? 'Пользователь'} · ID #{userId}
             </p>
-            {storedPhone && <p className="text-[#64748B] mt-0.5">{storedPhone}</p>}
+            {(user?.phone || storedPhone) && (
+              <p className="text-[#64748B] mt-0.5">{user?.phone || storedPhone}</p>
+            )}
           </div>
           {!offlineDemo && (
             <span

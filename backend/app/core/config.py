@@ -1,6 +1,8 @@
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.vapid import load_vapid_keys_file
+
 class Settings(BaseSettings):
 
     PROJECT_NAME: str = "SberSmile API"
@@ -26,8 +28,9 @@ class Settings(BaseSettings):
     OPERATOR_USERNAME: str = "operator"
     VAPID_PUBLIC_KEY: str = ""
     VAPID_PRIVATE_KEY: str = ""
+    VAPID_KEYS_FILE: str = ""
     VAPID_SUBJECT: str = "mailto:hello@sbersmile.demo"
-    EBS_VERIFICATION_SECONDS: int = 12
+    EBS_VERIFICATION_SECONDS: int = 5
     ACCESS_TOKEN_TTL_MINUTES: int = 15
     WS_TICKET_TTL_SECONDS: int = 30
     DATABASE_URL: str = "postgresql+asyncpg://sbersmile@postgres:5432/sbersmile"
@@ -42,6 +45,14 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    def model_post_init(self, __context: object) -> None:
+        self.VAPID_PUBLIC_KEY = self.VAPID_PUBLIC_KEY.strip()
+        self.VAPID_PRIVATE_KEY = self.VAPID_PRIVATE_KEY.strip()
+        if (not self.VAPID_PUBLIC_KEY or not self.VAPID_PRIVATE_KEY) and self.VAPID_KEYS_FILE:
+            keys = load_vapid_keys_file(self.VAPID_KEYS_FILE)
+            if keys is not None:
+                self.VAPID_PUBLIC_KEY, self.VAPID_PRIVATE_KEY = keys
 
     @property
     def cors_origins_list(self) -> list[str]:

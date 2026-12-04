@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   BellRing,
   Fingerprint,
@@ -8,8 +8,16 @@ import {
   ScanFace,
   ShieldCheck,
 } from 'lucide-react';
-import { adminApi, type AdminUser, type Overview, type PushStat, type TerminalPoint } from './api';
-import { clearToken, DEFAULT_OPERATOR, OPERATOR_PASSWORD, OPERATOR_USERNAME, signIn, storedToken } from './auth';
+import { AdminApiError, adminApi, type AdminUser, type Overview, type PushStat, type TerminalPoint } from './api';
+import {
+  clearToken,
+  DEFAULT_OPERATOR,
+  OPERATOR_PASSWORD,
+  OPERATOR_USERNAME,
+  refreshOperatorToken,
+  signIn,
+  storedToken,
+} from './auth';
 import { OverviewPanel } from './panels/OverviewPanel';
 import { PushPanel } from './panels/PushPanel';
 import { TerminalPanel } from './panels/TerminalPanel';
@@ -36,6 +44,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [phone, setPhone] = useState(OPERATOR_USERNAME);
   const [password, setPassword] = useState(OPERATOR_PASSWORD);
+  const autoLoginAttempted = useRef(false);
 
   const SELECTED_KEY = 'sbersmile_admin_client';
   const [selectedUserId, setSelectedUserId] = useState<number | null>(() => {
@@ -62,31 +71,66 @@ export default function App() {
     selectUser(users[0].id);
   }, [users, selectedUserId, selectUser]);
 
+  const refreshingRef = useRef<Promise<string | null> | null>(null);
+
+  const handleUnauthorized = useCallback((error: unknown) => {
+    const is401 =
+      (error instanceof AdminApiError && error.status === 401) ||
+      (typeof error === 'number' && error === 401);
+    if (!is401) return;
+    if (!refreshingRef.current) {
+      refreshingRef.current = refreshOperatorToken()
+        .then((nextToken) => {
+          if (nextToken) {
+            setToken(nextToken);
+            setAuthError(null);
+            return nextToken;
+          }
+          clearToken();
+          setToken(null);
+          setUsers([]);
+          setOverview(null);
+          setPushStats([]);
+          setAuthError('Сессия истекла — войдите снова');
+          return null;
+        })
+        .finally(() => {
+          refreshingRef.current = null;
+        });
+    }
+  }, []);
+
   const loadOverview = useCallback(
     async (activeToken: string | null) => {
       if (!activeToken) return;
       try {
         setOverview(await adminApi.overview(activeToken));
-      } catch {
+      } catch (error) {
         setOverview(null);
+        handleUnauthorized(error);
       }
       try {
         setPushStats(await adminApi.pushStats(activeToken));
-      } catch {
+      } catch (error) {
         setPushStats([]);
+        handleUnauthorized(error);
       }
     },
-    [],
+    [handleUnauthorized],
   );
 
-  const loadUsers = useCallback(async (activeToken: string | null) => {
-    if (!activeToken) return;
-    try {
-      setUsers(await adminApi.users(activeToken));
-    } catch {
-      setUsers([]);
-    }
-  }, []);
+  const loadUsers = useCallback(
+    async (activeToken: string | null) => {
+      if (!activeToken) return;
+      try {
+        setUsers(await adminApi.users(activeToken));
+      } catch (error) {
+        setUsers([]);
+        handleUnauthorized(error);
+      }
+    },
+    [handleUnauthorized],
+  );
 
   const loadTerminals = useCallback(async () => {
     try {
@@ -120,31 +164,30 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [token, refresh, loadOverview, loadUsers]);
 
-  const autoLogin = useCallback(async () => {
-    if (token || authBusy) return;
-    if (!OPERATOR_PASSWORD) return;
-    setAuthBusy(true);
-    try {
-      const issued = await signIn(OPERATOR_USERNAME, OPERATOR_PASSWORD);
-      setToken(issued);
-      setAuthError(null);
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Не удалось войти');
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [authBusy, token]);
-
   useEffect(() => {
-    void autoLogin();
-  }, [autoLogin]);
+    if (autoLoginAttempted.current || token || !OPERATOR_PASSWORD) return;
+    autoLoginAttempted.current = true;
+    setAuthBusy(true);
+    signIn(OPERATOR_USERNAME, OPERATOR_PASSWORD)
+      .then((issued) => {
+        setToken(issued);
+        setAuthError(null);
+      })
+      .catch((error) => {
+        setAuthError(error instanceof Error ? error.message : 'Не удалось войти');
+      })
+      .finally(() => {
+        setAuthBusy(false);
+      });
+  }, [token]);
 
-  const submitLogin = async () => {
+  const submitLogin = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (authBusy) return;
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const issued = await signIn(phone, password);
+      const issued = await signIn(phone.trim(), password);
       setToken(issued);
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Не удалось войти');
@@ -214,7 +257,10 @@ export default function App() {
         </header>
 
         {!token ? (
-          <section className="max-w-md mx-auto rounded-3xl bg-[#101824] border border-white/10 p-5 space-y-3">
+          <form
+            onSubmit={(event) => void submitLogin(event)}
+            className="max-w-md mx-auto rounded-3xl bg-[#101824] border border-white/10 p-5 space-y-3"
+          >
             <h2 className="text-sm font-extrabold text-white">Вход оператора</h2>
             <p className="text-[11px] text-slate-400">
               Токен выдаёт Keycloak стенда. Без входа админ-эндпоинты отвечают 401.
@@ -222,7 +268,7 @@ export default function App() {
             <input
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
-              placeholder="+79140000001"
+              placeholder="operator"
               className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B12] border border-white/15 text-sm text-white focus:border-[#2CE651] focus:outline-none"
             />
             <input
@@ -233,8 +279,7 @@ export default function App() {
               className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B12] border border-white/15 text-sm text-white focus:border-[#2CE651] focus:outline-none"
             />
             <button
-              type="button"
-              onClick={() => void submitLogin()}
+              type="submit"
               disabled={authBusy}
               className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#21A038] to-[#2CE651] text-[#070B12] font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50"
             >
@@ -246,7 +291,7 @@ export default function App() {
                 {authError}
               </p>
             )}
-          </section>
+          </form>
         ) : (
           <>
             <nav className="rounded-3xl bg-[#101824]/85 backdrop-blur-xl border border-white/10 p-1.5 flex gap-1.5 overflow-x-auto no-scrollbar">
@@ -288,7 +333,9 @@ export default function App() {
                   terminals={terminals}
                   selectedUserId={selectedUserId}
                   onSelectUser={selectUser}
-                  reloadTerminals={() => void loadTerminals()}
+                  reloadTerminals={loadTerminals}
+                  onPaid={refresh}
+                  onUnauthorized={handleUnauthorized}
                 />
               )}
               {tab === 'push' && (
@@ -296,14 +343,16 @@ export default function App() {
                   token={token}
                   users={users}
                   selectedUserId={selectedUserId}
-                  onSent={() => void refresh()}
+                  onSent={refresh}
+                  onUnauthorized={handleUnauthorized}
                 />
               )}
               {tab === 'biometry' && (
                 <BiometryPanel
                   token={token}
                   users={users}
-                  reloadUsers={() => void refresh()}
+                  reloadUsers={refresh}
+                  onUnauthorized={handleUnauthorized}
                 />
               )}
             </main>

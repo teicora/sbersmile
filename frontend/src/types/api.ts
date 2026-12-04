@@ -30,6 +30,7 @@ export interface UserSummary {
   biometrics_status: string;
   onboarding_branch: string | null;
   onboarding_completed: boolean;
+  onboarding_bonus_awarded?: boolean;
   connection_steps: ConnectionSteps;
   streak_count: number;
   max_streak: number;
@@ -91,7 +92,7 @@ export interface TransactionItem {
   merchant_name: string;
   merchant_category: string;
   city_code: string;
-  amount: number;
+  amount: Rub | number;
   method: 'smile' | 'card' | string;
   has_smile_terminal: boolean;
   luchiki_earned: number;
@@ -268,7 +269,7 @@ export interface PaymentProcessedPayload {
   terminal_id: number | null;
   method: 'smile' | 'card';
   merchant_name: string;
-  amount: number;
+  amount: Rub | number;
   has_smile_terminal: boolean;
   luchiki_earned: number;
   base_luchiki: number;
@@ -304,8 +305,25 @@ export interface StreakRescueResponse {
   luchiki_balance: number;
 }
 
+export interface UserNotificationItem {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  url: string | null;
+  created_at: string;
+}
+
 export interface WSEvent {
-  event: 'connection_ready' | 'payment_processed' | 'streak_updated' | 'pong' | string;
+  event:
+    | 'connection_ready'
+    | 'payment_processed'
+    | 'streak_updated'
+    | 'achievement_unlocked'
+    | 'raffle_won'
+    | 'push_notification'
+    | 'pong'
+    | string;
   event_id?: string;
   timestamp?: string;
   user_id?: number;
